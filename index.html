@@ -894,6 +894,7 @@ function renderHave(h){
         <span><b>${euro(r.total)}</b> <b style="color:${col(r.change)};margin-left:8px">${sgn(r.change)}</b></span></div>
       <div style="height:9px;border-radius:99px;overflow:hidden;background:#dfe8f1;margin-top:4px;white-space:nowrap;font-size:0">${bar}</div>
       <div class="small muted" style="margin-top:3px">${r.whole ? parts : (parts ? parts + ' · ' : '') + `<b class="ink">free ${euro(r.free)}</b>`}</div>${warn}
+      ${(r.apart||0) > 0.005 ? `<div class="small muted" style="margin-top:2px">+ ${euro(r.apart)} for Dad, kept apart · ${euro(r.inHand ?? r.total)} in hand</div>` : ''}
     </div>`
   }).join('')
   const inv = (h.invested||[]).map(a => {
@@ -1081,9 +1082,11 @@ function renderGoals(gp, pots){
 // ── 2.0: her net worth week by week, account by account — Grow → Net worth, phone-sized ──
 // The laptop's Grow → Net worth, phone-sized: net worth as one line (tap a week), then what the
 // picked week is made of — five groups in the same colours, what is still to pay back, and the total.
+// her groups (27.11.2026): everyday = Cash + TR Cash; the emergency fund is savings; every other pot is a money pot
 const WEEK_GROUPS = [
-  { key: 'cash', label: 'Everyday cash', color: '#2a78d6', from: ['Cash', 'Revolut', 'TR Cash'] },
-  { key: 'savings', label: 'Savings (Tagesgeld, Vietnam)', color: '#eb6834', from: ['Tagesgeld', 'In Vietnam (parents)'] },
+  { key: 'cash', label: 'Everyday cash', color: '#2a78d6', from: ['Cash', 'TR Cash'] },
+  { key: 'savings', label: 'Savings', color: '#eb6834', from: ['Emergency Fund', 'Tagesgeld', 'Revolut', 'In Vietnam (parents)'] },
+  { key: 'pots', label: 'Money pots', color: '#7b5ce0', from: ['Pots'] },
   { key: 'invested', label: 'Invested', color: '#1baf7a', from: ['Invested'] },
   { key: 'trading', label: 'Trading (Scalable)', color: '#eda100', from: ['Trading'] },
   { key: 'joint', label: 'Joint (your half)', color: '#e87ba4', from: ['Joint'] }
@@ -1141,8 +1144,12 @@ function renderWeeks(weeks){
   const row = (label, v, d) => `<div class="flexr" style="justify-content:space-between;padding:4px 0;border-top:1px solid #eef2f6">${label}<span style="white-space:nowrap">${v}${d}</span></div>`
   const ch = (d) => d === null ? '' : ` <span class="small ${tone(d)}" style="display:inline-block;min-width:76px;text-align:right">${signed(d)}</span>`
   let rows = shown.map(g => row(`<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${g.color};margin-right:6px"></i>${g.label}</span>`, euro(p[g.key]), ch(pp ? r2(p[g.key] - pp[g.key]) : null))).join('')
-  if (w.owed > 0.005) rows += row('<span class="muted">− still to pay back</span>', `<span class="rose">−${euro(w.owed)}</span>`, ch(prev ? r2(prev.owed - w.owed) : null))
   rows += row('<b>= net worth</b>', `<b>${euro(w.total)}</b>`, ch(prev ? r2(w.total - prev.total) : null))
+  // Dad: kept apart, never inside the sum (27.11.2026)
+  const aside = w.setAside || 0
+  const dad = (w.owed > 0.005 || aside > 0.005)
+    ? `<div class="small" style="margin-top:8px;padding:6px 8px;border:1px solid #eef2f6;border-radius:8px"><span class="muted">Kept apart · not in net worth</span><br>Dad — <b>${euro(aside)}</b> set aside of ${euro(w.owed)} still owed${w.owed - aside > 0.005 ? ` · <b class="rose">${euro(r2(w.owed - aside))}</b> still to save` : ''}</div>`
+    : ''
 
   const since = r2(now.total - first.total), lastWeek = r2(now.total - weeks[last - 1].total)
   card.innerHTML = `<div class="small muted">net worth now</div>
@@ -1157,7 +1164,8 @@ function renderWeeks(weeks){
     <div style="display:flex;gap:2px;height:12px;border-radius:999px;overflow:hidden;margin:6px 0 4px">${bar}</div>
     ${prev ? `<div class="small muted" style="text-align:right">since ${day(prev)}</div>` : ''}
     ${rows}
-    <div class="small muted" style="margin-top:6px">Everyday cash leaves out what is set aside for Dad; the debt shows only what is still to save. Joint counts your half.</div>`
+    ${dad}
+    <div class="small muted" style="margin-top:6px">Net worth is only your own money: Dad's money and the debt are kept apart. Joint counts your half.</div>`
 }
 
 // The laptop's Spend → Who it was for: the month split for her / both / him, her own part and
