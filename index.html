@@ -36,7 +36,7 @@
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
   .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;color:var(--ink)}
   .chip.on{border-color:var(--navy);color:var(--navy);background:var(--soft)}
-  /* a chip that is read, not pressed — the week's spending categories */
+  
   .chip-static{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12.5px;margin:0 4px 4px 0}
   .bar{height:7px;border-radius:999px;background:var(--soft);overflow:hidden;margin-top:4px}
   .bar>i{display:block;height:100%;background:var(--navy);border-radius:999px}
@@ -48,8 +48,7 @@
   .stat .v{font-size:15px;font-weight:700}
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
   .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px}
-  /* the three buckets as one stacked bar — the proportion IS the finding, so it is drawn as
-     a proportion rather than as three numbers to compare by eye */
+  
   .stack{display:flex;height:11px;border-radius:999px;overflow:hidden;background:var(--soft)}
   .stack>i{display:block;height:100%}
   .dot{display:inline-block;width:8px;height:8px;border-radius:999px;margin-right:5px;vertical-align:middle}
@@ -74,7 +73,7 @@
 </div></div>
 <div class="wrap">
 
-  <!-- SETUP -->
+  
   <div id="setup" class="hidden">
     <div class="card">
       <div style="font-weight:700;margin-bottom:8px">One-time connection</div>
@@ -90,7 +89,7 @@
     </div>
   </div>
 
-  <!-- APP -->
+  
   <div id="app" class="hidden">
     <div id="pending-banner" class="banner hidden" style="border-left-color:var(--amber)"></div>
 
@@ -99,7 +98,7 @@
       <button class="tab" id="tab-btn-trading" onclick="showTab('trading')">📈 Trading</button>
     </div>
 
-    <!-- MONEY TAB -->
+    
     <div id="tab-money">
       <nav class="jump" aria-label="jump to">
         <button onclick="jumpTo('log-head')">✍️ Log</button>
@@ -173,8 +172,7 @@
       </div>
       <div class="card">
         <div class="grid3" id="month"></div>
-        <!-- kept vs moved: what was LEFT at the end of the month, and what actually WENT
-             somewhere. Two different numbers, and the space between them is the point. -->
+        
         <div class="grid2" id="rates" style="margin-top:8px"></div>
         <div class="small muted" id="rate-gap" style="text-align:center;margin-top:6px"></div>
         <div class="small muted" id="month-note" style="text-align:center;margin-top:6px"></div>
@@ -198,7 +196,7 @@
 
     </div>
 
-    <!-- TRADING TAB -->
+    
     <div id="tab-trading" class="hidden">
       <div class="h2">Account <span id="trade-fresh" class="muted" style="text-transform:none;letter-spacing:0"></span></div>
       <div class="card"><div class="grid3" id="trading"></div>
@@ -252,1122 +250,1171 @@
 </div>
 
 <script type="module">
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
-
-const LS = { cfg:'fin-cfg', queue:'fin-queue', snap:'fin-snap' }
-let sb = null, snapshot = null, tab = 'money'
-
-// ── money log config ──
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+const LS = { cfg: "fin-cfg", queue: "fin-queue", snap: "fin-snap" };
+let sb = null, snapshot = null, tab = "money";
 const MODES = [
-  { id:'out',      label:'Out (spent)', emoji:'💸', color:'var(--rose)',   types:['Rent','Groceries','Food/Drinks','Transport','Phone','Subscriptions','Personal Care','Household','Clothes','Entertainment','Travel','Other'] },
-  { id:'in',       label:'In (received)', emoji:'💰', color:'var(--green)',  types:['Tip','Salary','Bonus','Freelance','Gift','Refund','Interest','Other'] },
-  { id:'invest',   label:'Invest',   emoji:'📈', color:'var(--blue)',   types:['DCA Buy','Extra Buy','Tactical Buy','Sell','Joint Contribution'] },
-  { id:'transfer', label:'Transfer', emoji:'↔️', color:'var(--violet)', types:['Transfer'] }
-]
-const EMOJI = {'Sell':'💰','Not logged':'❓','Rent':'🏠','Groceries':'🛒','Food/Drinks':'🍜','Transport':'🚌','Phone':'📱','Subscriptions':'🔁','Personal Care':'🧴','Household':'🧺','Clothes':'👕','Entertainment':'🎬','Travel':'✈️','Other':'📦','Salary':'💼','Freelance':'💻','Upwork':'🌐','Side':'✨','Tip':'💶','Bonus':'✨','Gift':'🎀','Refund':'↩️','Interest':'🏦','DCA Buy':'🌱','Extra Buy':'➕','Tactical Buy':'🎯','Sell (DCA)':'🌾','Sell (Hold)':'🔵','Sell (Tactical)':'🎯','Sell (Legacy)':'🍂','Joint Contribution':'🤝','Transfer':'↔️'}
-const FEE_TYPES = new Set(['Tip','Salary','Bonus','Freelance']) // earning sources — gross − optional fee = take-home
-// Side merged into Bonus and Upwork into Freelance — the retired names still read as income
-// on the laptop, so an entry logged before this update is never mistaken for a spend.
-const RETIRED_IN = new Set(['Side','Upwork'])
-// one Sell chip: the stored type follows the holding's group (the laptop's rule); a sell can carry its profit part, for tax time
-const sellTypeFor = (grp) => grp==='Tactical' ? 'Sell (Tactical)' : grp==='Legacy' ? 'Sell (Legacy)' : grp==='Hold' ? 'Sell (Hold)' : 'Sell (DCA)'
-const BUY_SET = new Set(['DCA Buy','Extra Buy','Tactical Buy']) // money that changed shape, not money gone
-let ACCOUNTS = [], PARKING = [] // cash pots, and Scalable/Tagesgeld which only some modes offer
-
-// Scalable and Tagesgeld appear when transferring (parking on a red light) or investing
-// (gold is paid from Scalable) — the same rule the laptop's QuickLog follows.
-function renderAccountOptions(){
-  const wide = mode.id==='transfer' || mode.id==='invest'
-  const list = wide ? [...ACCOUNTS, ...PARKING] : ACCOUNTS
-  const opts = list.map(a=>`<option value="${a.id}">${a.name}</option>`).join('')
-  const accSel=$('account'), toSel=$('toAccount')
-  const keep=accSel.value, keepTo=toSel.value
-  accSel.innerHTML=opts; toSel.innerHTML=opts
-  if (keep && list.some(a=>String(a.id)===keep)) accSel.value=keep
-  if (keepTo && list.some(a=>String(a.id)===keepTo)) toSel.value=keepTo
+  { id: "out", label: "Out (spent)", emoji: "💸", color: "var(--rose)", types: ["Rent", "Groceries", "Food/Drinks", "Transport", "Phone", "Subscriptions", "Personal Care", "Household", "Clothes", "Entertainment", "Travel", "Other"] },
+  { id: "in", label: "In (received)", emoji: "💰", color: "var(--green)", types: ["Tip", "Salary", "Bonus", "Freelance", "Gift", "Refund", "Interest", "Other"] },
+  { id: "invest", label: "Invest", emoji: "📈", color: "var(--blue)", types: ["DCA Buy", "Extra Buy", "Tactical Buy", "Sell", "Joint Contribution"] },
+  { id: "transfer", label: "Transfer", emoji: "↔️", color: "var(--violet)", types: ["Transfer"] }
+];
+const EMOJI = { "Sell": "💰", "Not logged": "❓", "Rent": "🏠", "Groceries": "🛒", "Food/Drinks": "🍜", "Transport": "🚌", "Phone": "📱", "Subscriptions": "🔁", "Personal Care": "🧴", "Household": "🧺", "Clothes": "👕", "Entertainment": "🎬", "Travel": "✈️", "Other": "📦", "Salary": "💼", "Freelance": "💻", "Upwork": "🌐", "Side": "✨", "Tip": "💶", "Bonus": "✨", "Gift": "🎀", "Refund": "↩️", "Interest": "🏦", "DCA Buy": "🌱", "Extra Buy": "➕", "Tactical Buy": "🎯", "Sell (DCA)": "🌾", "Sell (Hold)": "🔵", "Sell (Tactical)": "🎯", "Sell (Legacy)": "🍂", "Joint Contribution": "🤝", "Transfer": "↔️" };
+const FEE_TYPES = new Set(["Tip", "Salary", "Bonus", "Freelance"]);
+const RETIRED_IN = new Set(["Side", "Upwork"]);
+const sellTypeFor = (grp) => grp === "Tactical" ? "Sell (Tactical)" : grp === "Legacy" ? "Sell (Legacy)" : grp === "Hold" ? "Sell (Hold)" : "Sell (DCA)";
+const BUY_SET = new Set(["DCA Buy", "Extra Buy", "Tactical Buy"]);
+let ACCOUNTS = [], PARKING = [];
+function renderAccountOptions() {
+  const wide = mode.id === "transfer" || mode.id === "invest";
+  const list = wide ? [...ACCOUNTS, ...PARKING] : ACCOUNTS;
+  const opts = list.map((a) => `<option value="${a.id}">${a.name}</option>`).join("");
+  const accSel = $("account"), toSel = $("toAccount");
+  const keep = accSel.value, keepTo = toSel.value;
+  accSel.innerHTML = opts;
+  toSel.innerHTML = opts;
+  if (keep && list.some((a) => String(a.id) === keep)) accSel.value = keep;
+  if (keepTo && list.some((a) => String(a.id) === keepTo)) toSel.value = keepTo;
 }
-let mode = MODES[0], type = null
-let riskPct = 0.01
-
-// setups mirror the desktop's ALL_SETUPS (Volman trend/range + VCP + Point&Figure)
-const SETUPS = [['','— setup —'],['DD','Double Doji'],['FB','First Break'],['SB','Second Break'],['BB','Block Break'],['RB','Range Break'],['IRB','Inside Range Break'],['ARB','Advanced Range Break'],['VCP','Volatility Contraction'],['DTB','Double Top Buy'],['TTB','Triple Top Buy'],['CAT','Bullish Catapult'],['TL45','45° Trendline Break']]
-
-const $ = (id) => document.getElementById(id)
-// Today on HER clock. toISOString() is UTC, which is still yesterday until 02:00 in Germany —
-// she logs tips after an evening shift, squarely inside that window, and they were being dated
-// a day early. Matches localDate() in shared/dates.ts on the laptop.
+let mode = MODES[0], type = null;
+let riskPct = 0.01;
+const SETUPS = [["", "— setup —"], ["DD", "Double Doji"], ["FB", "First Break"], ["SB", "Second Break"], ["BB", "Block Break"], ["RB", "Range Break"], ["IRB", "Inside Range Break"], ["ARB", "Advanced Range Break"], ["VCP", "Volatility Contraction"], ["DTB", "Double Top Buy"], ["TTB", "Triple Top Buy"], ["CAT", "Bullish Catapult"], ["TL45", "45° Trendline Break"]];
+const $ = (id) => document.getElementById(id);
 const localDate = (d = new Date()) => {
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`
-}
-const euro = (v,d=2) => (v<0?'−':'') + '€' + Math.abs(v).toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-// spending a refund took below zero: that money came back, so it never reads as a minus (the laptop's spentEuro)
-const spentEuro = (v, d=2) => v < -0.005 ? `+${euro(-v,d)} back` : euro(Math.abs(v),d)
-const r2 = (v) => Math.round((v + (v>=0?1e-9:-1e-9)) * 100) / 100
-const r4 = (v) => Math.round((v + (v>=0?1e-9:-1e-9)) * 10000) / 10000
-
-function cfg(){ try { return JSON.parse(localStorage.getItem(LS.cfg)) } catch { return null } }
-function queue(){ try { return JSON.parse(localStorage.getItem(LS.queue)) || [] } catch { return [] } }
-function setQueue(q){ localStorage.setItem(LS.queue, JSON.stringify(q)); renderPending(); if (tab==='trading') renderTrading() }
-
-// the shortcut row: straight to a section, skipping any that has nothing to show yet
-window.jumpTo = (id) => {
-  const el = $(id)
-  if (el && !el.classList.contains('hidden')) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-window.showTab = (t) => {
-  tab = t
-  $('tab-money').classList.toggle('hidden', t!=='money')
-  $('tab-trading').classList.toggle('hidden', t!=='trading')
-  $('tab-btn-money').classList.toggle('on', t==='money')
-  $('tab-btn-trading').classList.toggle('on', t==='trading')
-  if (t==='trading') renderTrading()
-}
-
-window.connect = async () => {
-  const c = { url:$('s-url').value.trim().replace(/\/+$/,''), key:$('s-key').value.trim(), email:$('s-email').value.trim() }
-  $('s-error').textContent = ''
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+const euro = (v, d = 2) => (v < 0 ? "−" : "") + "€" + Math.abs(v).toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const spentEuro = (v, d = 2) => v < -5e-3 ? `+${euro(-v, d)} back` : euro(Math.abs(v), d);
+const r2 = (v) => Math.round((v + (v >= 0 ? 1e-9 : -1e-9)) * 100) / 100;
+const r4 = (v) => Math.round((v + (v >= 0 ? 1e-9 : -1e-9)) * 1e4) / 1e4;
+function cfg() {
   try {
-    sb = createClient(c.url, c.key)
-    const { error } = await sb.auth.signInWithPassword({ email:c.email, password:$('s-pass').value })
-    if (error) throw error
-    localStorage.setItem(LS.cfg, JSON.stringify(c))
-    boot()
-  } catch(e){ $('s-error').textContent = e.message || String(e) }
-}
-window.signOut = async () => { if (sb) await sb.auth.signOut(); localStorage.removeItem(LS.cfg); location.reload() }
-
-/**
- * Sign back in without losing anything: the Connect card comes back with everything filled in
- * except the password, and the queue is untouched. Reached from the banner when the session
- * has lapsed — she should never have to disconnect (and lose queued entries) to fix that.
- */
-window.reconnect = () => {
-  const c = cfg() || {}
-  $('s-url').value = c.url || ''; $('s-key').value = c.key || ''; $('s-email').value = c.email || ''
-  $('s-pass').value = ''
-  $('app').classList.add('hidden'); $('setup').classList.remove('hidden')
-  warnUnsentOnSetup()
-  return false
-}
-
-// If she is signed out with entries still queued, the setup screen must say so — otherwise
-// her unsent tips are invisible behind a Connect button and she has no reason to press it.
-function warnUnsentOnSetup(){
-  const n = queue().length
-  if (!n) return
-  const b = document.createElement('div')
-  b.className = 'banner'
-  b.style.borderLeftColor = 'var(--amber)'
-  b.innerHTML = `<b>${n} entr${n===1?'y is':'ies are'} still on this phone</b> — they haven't reached the laptop.
-    Connect below and they'll send straight away. Nothing is lost.`
-  $('setup').prepend(b)
-}
-
-async function boot(){
-  const c = cfg()
-  // Only a phone that has never been set up sees the Connect wall.
-  if (!c){ $('setup').classList.remove('hidden'); warnUnsentOnSetup(); return }
-  if (!sb) sb = createClient(c.url, c.key)
-
-  // Open the app FIRST, before asking the server anything.
-  //
-  // Logging must never depend on being online or signed in. She is usually outside with the
-  // laptop shut and patchy signal when she has a tip to record — that is the whole reason the
-  // phone exists. A session check that blocks the screen turns a moment of "log it now" into
-  // "I couldn't", and the money goes unrecorded. Everything she types is queued locally and
-  // sent whenever the connection comes back; the numbers on screen come from the last cached
-  // snapshot and say how old they are.
-  $('setup').classList.add('hidden'); $('app').classList.remove('hidden')
-  $('date').value = localDate()
-  $('c-setup').innerHTML = SETUPS.map(([v,l]) => `<option value="${v}">${l}</option>`).join('')
-  setRisk('green'); renderModes()
-  const cached = localStorage.getItem(LS.snap)
-  if (cached){ try { snapshot = JSON.parse(cached); render() } catch {} }
-  renderPending()
-
-  // now find out where we stand with the server — after she can already type
-  let session = null
-  try { const { data } = await sb.auth.getSession(); session = data && data.session } catch { /* offline */ }
-  if (!session){ lastSendError = navigator.onLine ? 'signed out' : 'offline'; renderPending() }
-
-  await flushQueue(); await refresh()
-  // retry unsent entries on the same tick as the refresh — a failed send used to sit there
-  // until she happened to reload the page, which is how tips went missing for five days
-  setInterval(() => { flushQueue(); refresh() }, 30000)
-  ;['c-entry','c-stop','c-instrument'].forEach(id => $(id).addEventListener('input', renderCalc))
-  window.addEventListener('online', flushQueue)
-}
-
-async function refresh(){
-  if (!navigator.onLine || !sb) return
-  try {
-    const { data, error } = await sb.from('sync_snapshot').select('updated_at, data').maybeSingle()
-    if (error || !data) return
-    snapshot = { ...data.data, _updatedAt: data.updated_at }
-    localStorage.setItem(LS.snap, JSON.stringify(snapshot))
-    render()
-  } catch {}
-}
-
-// ── money logging ──
-// who a spend was for — her, both, or her boyfriend (the same three as the laptop). A new spend
-// starts on her latest choice for that category: the phone's own memory first, then the laptop's.
-const FOR_LABEL = { me:'🙋‍♀️ me', both:'👫 both of us', partner:'🧑 him' }
-let forWhom = null
-// a refund: what it was money back on — the spending category it comes off (the laptop's rule)
-let refundOf = null
-const isRefundNow = () => mode.id==='in' && type==='Refund'
-const tagKey = () => isRefundNow() ? refundOf : type
-window.pickRefundOf = (c) => { refundOf = c; forWhom = null; renderModes() }
-// the month she bought it in: the refund comes off that month's spending (null = this month)
-let boughtIn = null
-const monthsBack = (n) => { const d = new Date(); return Array.from({length:n}, (_,i) => { const x = new Date(d.getFullYear(), d.getMonth()-i, 1); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}` }) }
-window.pickBought = (i) => { boughtIn = i===0 ? null : monthsBack(4)[i]; renderFor() }
-const forMemory = () => { try { return JSON.parse(localStorage.getItem('forWhom')||'{}') } catch { return {} } }
-const rememberFor = (t, w) => { try { localStorage.setItem('forWhom', JSON.stringify({ ...forMemory(), [t]: w })) } catch {} }
-const whoFor = (k) => forMemory()[k] || (snapshot?.who?.lastFor||{})[k] || (['Rent','Groceries','Household'].includes(k) ? 'both' : 'me')
-const whoNow = () => forWhom || whoFor(tagKey())
-window.pickFor = (w) => { forWhom = w; renderFor() }
-// a buy or a sale says which holding — without it the cash moved and the holding did not
-let assetPick = null
-const isAssetType = () => BUY_SET.has(type) || type==='Sell'
-const holdingNames = () => snapshot?.holdingNames || []
-window.pickAsset = (i) => { assetPick = holdingNames()[i].asset; renderModes() }
-function renderAsset(){
-  $('asset-row').classList.toggle('hidden', !isAssetType())
-  if (isAssetType()) $('asset').innerHTML = holdingNames().map((h,i) => `<button class="chip" onclick="pickAsset(${i})" style="${h.asset===assetPick?'background:#1c2a3a;border-color:#1c2a3a;color:#fff':''}">${h.asset}</button>`).join('') || '<span class="small muted">Your holdings appear here once the laptop has synced.</span>'
-}
-function renderFor(){
-  renderAsset()
-  $('refund-row').classList.toggle('hidden', !isRefundNow())
-  if (isRefundNow()) $('refund-of').innerHTML = MODES[0].types.map(c => `<button class="chip" onclick="pickRefundOf('${c}')" style="${c===refundOf?'background:#1c2a3a;border-color:#1c2a3a;color:#fff':''}">${EMOJI[c]||''} ${c}</button>`).join('')
-  if (isRefundNow()) $('refund-month').innerHTML = monthsBack(4).map((m,i) => `<button class="chip" onclick="pickBought(${i})" style="${(boughtIn||monthsBack(1)[0])===m?'background:#1c2a3a;border-color:#1c2a3a;color:#fff':''}">${i===0?'This month':new Date(`${m}-01T00:00:00`).toLocaleDateString('en-GB',{month:'long'})}</button>`).join('')
-  const on = (mode.id==='out' && !!type) || (isRefundNow() && !!refundOf)
-  $('for-row').classList.toggle('hidden', !on)
-  if (!on) return
-  const now = whoNow()
-  $('for').innerHTML = Object.keys(FOR_LABEL).map(w => `<button class="chip" onclick="pickFor('${w}')" style="${w===now?'background:#1c2a3a;border-color:#1c2a3a;color:#fff':''}">${FOR_LABEL[w]}</button>`).join('')
-}
-function renderModes(){
-  $('modes').innerHTML = ''
-  for (const m of MODES){
-    const b = document.createElement('button'); b.className='mode'; b.innerHTML=`<span>${m.emoji}</span>${m.label}`
-    if (m===mode){ b.style.background=m.color; b.style.color='#fff' }
-    b.onclick = () => { mode=m; type = m.id==='transfer'?'Transfer':null; forWhom=null; refundOf=null; assetPick=null; renderModes() }
-    $('modes').appendChild(b)
+    return JSON.parse(localStorage.getItem(LS.cfg));
+  } catch {
+    return null;
   }
-  $('types').innerHTML=''
-  if (mode.id!=='transfer'){
-    for (const t of mode.types){
-      const b=document.createElement('button'); b.className='chip'; b.textContent=`${EMOJI[t]||''} ${({'DCA Buy':'Sparplan buy','Extra Buy':'Extra buy','Tactical Buy':'Tactical buy'})[t]||t}`
-      if (t===type){ b.style.background=mode.color; b.style.borderColor=mode.color; b.style.color='#fff' }
-      b.onclick = () => { type=t; forWhom=null; refundOf=null; assetPick=null; renderModes() }; $('types').appendChild(b)
+}
+function queue() {
+  try {
+    return JSON.parse(localStorage.getItem(LS.queue)) || [];
+  } catch {
+    return [];
+  }
+}
+function setQueue(q) {
+  localStorage.setItem(LS.queue, JSON.stringify(q));
+  renderPending();
+  if (tab === "trading") renderTrading();
+}
+window.jumpTo = (id) => {
+  const el = $(id);
+  if (el && !el.classList.contains("hidden")) el.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+window.showTab = (t) => {
+  tab = t;
+  $("tab-money").classList.toggle("hidden", t !== "money");
+  $("tab-trading").classList.toggle("hidden", t !== "trading");
+  $("tab-btn-money").classList.toggle("on", t === "money");
+  $("tab-btn-trading").classList.toggle("on", t === "trading");
+  if (t === "trading") renderTrading();
+};
+window.connect = async () => {
+  const c = { url: $("s-url").value.trim().replace(/\/+$/, ""), key: $("s-key").value.trim(), email: $("s-email").value.trim() };
+  $("s-error").textContent = "";
+  try {
+    sb = createClient(c.url, c.key);
+    const { error } = await sb.auth.signInWithPassword({ email: c.email, password: $("s-pass").value });
+    if (error) throw error;
+    localStorage.setItem(LS.cfg, JSON.stringify(c));
+    boot();
+  } catch (e) {
+    $("s-error").textContent = e.message || String(e);
+  }
+};
+window.signOut = async () => {
+  if (sb) await sb.auth.signOut();
+  localStorage.removeItem(LS.cfg);
+  location.reload();
+};
+window.reconnect = () => {
+  const c = cfg() || {};
+  $("s-url").value = c.url || "";
+  $("s-key").value = c.key || "";
+  $("s-email").value = c.email || "";
+  $("s-pass").value = "";
+  $("app").classList.add("hidden");
+  $("setup").classList.remove("hidden");
+  warnUnsentOnSetup();
+  return false;
+};
+function warnUnsentOnSetup() {
+  const n = queue().length;
+  if (!n) return;
+  const b = document.createElement("div");
+  b.className = "banner";
+  b.style.borderLeftColor = "var(--amber)";
+  b.innerHTML = `<b>${n} entr${n === 1 ? "y is" : "ies are"} still on this phone</b> — they haven't reached the laptop.
+    Connect below and they'll send straight away. Nothing is lost.`;
+  $("setup").prepend(b);
+}
+async function boot() {
+  const c = cfg();
+  if (!c) {
+    $("setup").classList.remove("hidden");
+    warnUnsentOnSetup();
+    return;
+  }
+  if (!sb) sb = createClient(c.url, c.key);
+  $("setup").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("date").value = localDate();
+  $("c-setup").innerHTML = SETUPS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+  setRisk("green");
+  renderModes();
+  const cached = localStorage.getItem(LS.snap);
+  if (cached) {
+    try {
+      snapshot = JSON.parse(cached);
+      render();
+    } catch {
     }
   }
-  renderFor()
-  $('toAccount').classList.toggle('hidden', mode.id!=='transfer')
-  $('fee-row').classList.toggle('hidden', !FEE_TYPES.has(type))
-  if (!FEE_TYPES.has(type)) $('fee').value=''
-  $('gain-row').classList.toggle('hidden', type!=='Sell')
-  if (type!=='Sell') $('gain').value=''
-  renderAccountOptions() // transfer/invest can reach Scalable and Tagesgeld, the others can't
-  validate()
+  renderPending();
+  let session = null;
+  try {
+    const { data } = await sb.auth.getSession();
+    session = data && data.session;
+  } catch {
+  }
+  if (!session) {
+    lastSendError = navigator.onLine ? "signed out" : "offline";
+    renderPending();
+  }
+  await flushQueue();
+  await refresh();
+  setInterval(() => {
+    flushQueue();
+    refresh();
+  }, 3e4);
+  ["c-entry", "c-stop", "c-instrument"].forEach((id) => $(id).addEventListener("input", renderCalc));
+  window.addEventListener("online", flushQueue);
 }
-// earning sources: the log records the take-home (gross − fee) — what actually lands in the account
-function feeNet(){
-  const gross = Number(($('amount').value||'').replace(',','.'))
-  const fee = ($('fee').value||'').trim()==='' ? 0 : Number($('fee').value.replace(',','.'))
-  return { gross, fee, net: r2(gross - fee) }
+async function refresh() {
+  if (!navigator.onLine || !sb) return;
+  try {
+    const { data, error } = await sb.from("sync_snapshot").select("updated_at, data").maybeSingle();
+    if (error || !data) return;
+    snapshot = { ...data.data, _updatedAt: data.updated_at };
+    localStorage.setItem(LS.snap, JSON.stringify(snapshot));
+    render();
+  } catch {
+  }
 }
-function gainVal(){
-  const raw = ($('gain').value||'').trim()
-  if (raw==='' || type!=='Sell') return null
-  const g = Number(raw.replace(',','.'))
-  return Number.isFinite(g) ? r2(g) : NaN // NaN = typed but not a number → block
+const FOR_LABEL = { me: "🙋‍♀️ me", both: "👫 both of us", partner: "🧑 him" };
+let forWhom = null;
+let refundOf = null;
+const isRefundNow = () => mode.id === "in" && type === "Refund";
+const tagKey = () => isRefundNow() ? refundOf : type;
+window.pickRefundOf = (c) => {
+  refundOf = c;
+  forWhom = null;
+  renderModes();
+};
+let boughtIn = null;
+const monthsBack = (n) => {
+  const d = new Date();
+  return Array.from({ length: n }, (_, i) => {
+    const x = new Date(d.getFullYear(), d.getMonth() - i, 1);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`;
+  });
+};
+window.pickBought = (i) => {
+  boughtIn = i === 0 ? null : monthsBack(4)[i];
+  renderFor();
+};
+const forMemory = () => {
+  try {
+    return JSON.parse(localStorage.getItem("forWhom") || "{}");
+  } catch {
+    return {};
+  }
+};
+const rememberFor = (t, w) => {
+  try {
+    localStorage.setItem("forWhom", JSON.stringify({ ...forMemory(), [t]: w }));
+  } catch {
+  }
+};
+const whoFor = (k) => forMemory()[k] || (snapshot?.who?.lastFor || {})[k] || (["Rent", "Groceries", "Household"].includes(k) ? "both" : "me");
+const whoNow = () => forWhom || whoFor(tagKey());
+window.pickFor = (w) => {
+  forWhom = w;
+  renderFor();
+};
+let assetPick = null;
+const isAssetType = () => BUY_SET.has(type) || type === "Sell";
+const holdingNames = () => snapshot?.holdingNames || [];
+window.pickAsset = (i) => {
+  assetPick = holdingNames()[i].asset;
+  renderModes();
+};
+function renderAsset() {
+  $("asset-row").classList.toggle("hidden", !isAssetType());
+  if (isAssetType()) $("asset").innerHTML = holdingNames().map((h, i) => `<button class="chip" onclick="pickAsset(${i})" style="${h.asset === assetPick ? "background:#1c2a3a;border-color:#1c2a3a;color:#fff" : ""}">${h.asset}</button>`).join("") || '<span class="small muted">Your holdings appear here once the laptop has synced.</span>';
 }
-function validate(){
-  const { gross, fee, net } = feeNet()
-  const amtOk = FEE_TYPES.has(type) ? (gross>0 && fee>=0 && net>0) : gross>0
-  const g = gainVal()
-  const gainOk = g===null || Number.isFinite(g)
-  const ok = type && amtOk && gainOk && (!isRefundNow() || !!refundOf) && (!isAssetType() || !!assetPick) && $('account').value!=='' && (mode.id!=='transfer' || ($('toAccount').value!=='' && $('toAccount').value!==$('account').value))
-  $('logBtn').disabled = !ok
-  $('fee-net').textContent = (FEE_TYPES.has(type) && fee>0 && net>0) ? `= ${euro(net)} take-home` : ''
+function renderFor() {
+  renderAsset();
+  $("refund-row").classList.toggle("hidden", !isRefundNow());
+  if (isRefundNow()) $("refund-of").innerHTML = MODES[0].types.map((c) => `<button class="chip" onclick="pickRefundOf('${c}')" style="${c === refundOf ? "background:#1c2a3a;border-color:#1c2a3a;color:#fff" : ""}">${EMOJI[c] || ""} ${c}</button>`).join("");
+  if (isRefundNow()) $("refund-month").innerHTML = monthsBack(4).map((m, i) => `<button class="chip" onclick="pickBought(${i})" style="${(boughtIn || monthsBack(1)[0]) === m ? "background:#1c2a3a;border-color:#1c2a3a;color:#fff" : ""}">${i === 0 ? "This month" : (new Date(`${m}-01T00:00:00`)).toLocaleDateString("en-GB", { month: "long" })}</button>`).join("");
+  const on = mode.id === "out" && !!type || isRefundNow() && !!refundOf;
+  $("for-row").classList.toggle("hidden", !on);
+  if (!on) return;
+  const now = whoNow();
+  $("for").innerHTML = Object.keys(FOR_LABEL).map((w) => `<button class="chip" onclick="pickFor('${w}')" style="${w === now ? "background:#1c2a3a;border-color:#1c2a3a;color:#fff" : ""}">${FOR_LABEL[w]}</button>`).join("");
 }
-;['amount','fee','gain','account','toAccount','date'].forEach(id => document.addEventListener('input', e => { if (e.target.id===id) validate() }))
-
+function renderModes() {
+  $("modes").innerHTML = "";
+  for (const m of MODES) {
+    const b = document.createElement("button");
+    b.className = "mode";
+    b.innerHTML = `<span>${m.emoji}</span>${m.label}`;
+    if (m === mode) {
+      b.style.background = m.color;
+      b.style.color = "#fff";
+    }
+    b.onclick = () => {
+      mode = m;
+      type = m.id === "transfer" ? "Transfer" : null;
+      forWhom = null;
+      refundOf = null;
+      assetPick = null;
+      renderModes();
+    };
+    $("modes").appendChild(b);
+  }
+  $("types").innerHTML = "";
+  if (mode.id !== "transfer") {
+    for (const t of mode.types) {
+      const b = document.createElement("button");
+      b.className = "chip";
+      b.textContent = `${EMOJI[t] || ""} ${{ "DCA Buy": "Sparplan buy", "Extra Buy": "Extra buy", "Tactical Buy": "Tactical buy" }[t] || t}`;
+      if (t === type) {
+        b.style.background = mode.color;
+        b.style.borderColor = mode.color;
+        b.style.color = "#fff";
+      }
+      b.onclick = () => {
+        type = t;
+        forWhom = null;
+        refundOf = null;
+        assetPick = null;
+        renderModes();
+      };
+      $("types").appendChild(b);
+    }
+  }
+  renderFor();
+  $("toAccount").classList.toggle("hidden", mode.id !== "transfer");
+  $("fee-row").classList.toggle("hidden", !FEE_TYPES.has(type));
+  if (!FEE_TYPES.has(type)) $("fee").value = "";
+  $("gain-row").classList.toggle("hidden", type !== "Sell");
+  if (type !== "Sell") $("gain").value = "";
+  renderAccountOptions();
+  validate();
+}
+function feeNet() {
+  const gross = Number(($("amount").value || "").replace(",", "."));
+  const fee = ($("fee").value || "").trim() === "" ? 0 : Number($("fee").value.replace(",", "."));
+  return { gross, fee, net: r2(gross - fee) };
+}
+function gainVal() {
+  const raw = ($("gain").value || "").trim();
+  if (raw === "" || type !== "Sell") return null;
+  const g = Number(raw.replace(",", "."));
+  return Number.isFinite(g) ? r2(g) : NaN;
+}
+function validate() {
+  const { gross, fee, net } = feeNet();
+  const amtOk = FEE_TYPES.has(type) ? gross > 0 && fee >= 0 && net > 0 : gross > 0;
+  const g = gainVal();
+  const gainOk = g === null || Number.isFinite(g);
+  const ok = type && amtOk && gainOk && (!isRefundNow() || !!refundOf) && (!isAssetType() || !!assetPick) && $("account").value !== "" && (mode.id !== "transfer" || $("toAccount").value !== "" && $("toAccount").value !== $("account").value);
+  $("logBtn").disabled = !ok;
+  $("fee-net").textContent = FEE_TYPES.has(type) && fee > 0 && net > 0 ? `= ${euro(net)} take-home` : "";
+}
+;
+["amount", "fee", "gain", "account", "toAccount", "date"].forEach((id) => document.addEventListener("input", (e) => {
+  if (e.target.id === id) validate();
+}));
 window.logIt = async () => {
-  const { gross, fee, net } = feeNet()
-  const isEarn = FEE_TYPES.has(type)
-  const amt = isEarn ? net : r2(gross)
-  const feeNote = (isEarn && fee>0) ? `gross ${euro(gross)} − fee ${euro(r2(fee))}` : null
-  const userNote = $('note').value.trim()||null
-  const g = gainVal()
-  // the mode she pressed travels with the entry — 'Other' lives in both the earn and spend lists,
-  // so letting the laptop infer it from the type turned a spend into income
-  const dir = mode.id==='transfer' ? 'TRANSFER' : mode.id==='in' ? 'IN' : mode.id==='out' ? 'OUT' : undefined
-  const sold = holdingNames().find(h => h.asset===assetPick)
-  const payload = { date:$('date').value, type: type==='Sell' ? sellTypeFor(sold && sold.grp) : type, direction:dir, amount:amt, accountId:Number($('account').value),
-    categoryOrAsset: isRefundNow() ? refundOf : isAssetType() ? assetPick : null, countsIn: isRefundNow() ? boughtIn : null, note:[feeNote,userNote].filter(Boolean).join(' · ')||null, toAccountId: mode.id==='transfer'?Number($('toAccount').value):null,
-    gain: (g!==null && Number.isFinite(g)) ? g : null, forWhom: tagKey() ? whoNow() : null,
-    soldAll: type==='Sell' && $('soldall').checked }
-  // purchases set the next default; a refund's tag is about the returned thing only (as on the laptop)
-  if (mode.id==='out' && type) rememberFor(type, whoNow())
-  forWhom = null; refundOf = null; assetPick = null; boughtIn = null
-  $('amount').value=''; $('fee').value=''; $('gain').value=''; $('soldall').checked=false; $('note').value=''; type = mode.id==='transfer'?'Transfer':null; renderModes()
-  enqueue({ kind:'txAdd', payload })
-  $('log-msg').textContent = navigator.onLine ? 'Sent — the laptop applies it within ~20s. ✓' : 'Saved on the phone — sends when online. ✓'
-  setTimeout(()=>{ $('log-msg').textContent='' }, 3500)
-}
-
-// ── trading ──
+  const { gross, fee, net } = feeNet();
+  const isEarn = FEE_TYPES.has(type);
+  const amt = isEarn ? net : r2(gross);
+  const feeNote = isEarn && fee > 0 ? `gross ${euro(gross)} − fee ${euro(r2(fee))}` : null;
+  const userNote = $("note").value.trim() || null;
+  const g = gainVal();
+  const dir = mode.id === "transfer" ? "TRANSFER" : mode.id === "in" ? "IN" : mode.id === "out" ? "OUT" : void 0;
+  const sold = holdingNames().find((h) => h.asset === assetPick);
+  const payload = {
+    date: $("date").value,
+    type: type === "Sell" ? sellTypeFor(sold && sold.grp) : type,
+    direction: dir,
+    amount: amt,
+    accountId: Number($("account").value),
+    categoryOrAsset: isRefundNow() ? refundOf : isAssetType() ? assetPick : null,
+    countsIn: isRefundNow() ? boughtIn : null,
+    note: [feeNote, userNote].filter(Boolean).join(" · ") || null,
+    toAccountId: mode.id === "transfer" ? Number($("toAccount").value) : null,
+    gain: g !== null && Number.isFinite(g) ? g : null,
+    forWhom: tagKey() ? whoNow() : null,
+    soldAll: type === "Sell" && $("soldall").checked
+  };
+  if (mode.id === "out" && type) rememberFor(type, whoNow());
+  forWhom = null;
+  refundOf = null;
+  assetPick = null;
+  boughtIn = null;
+  $("amount").value = "";
+  $("fee").value = "";
+  $("gain").value = "";
+  $("soldall").checked = false;
+  $("note").value = "";
+  type = mode.id === "transfer" ? "Transfer" : null;
+  renderModes();
+  enqueue({ kind: "txAdd", payload });
+  $("log-msg").textContent = navigator.onLine ? "Sent — the laptop applies it within ~20s. ✓" : "Saved on the phone — sends when online. ✓";
+  setTimeout(() => {
+    $("log-msg").textContent = "";
+  }, 3500);
+};
 window.setRisk = (k) => {
-  const t = snapshot?.trading || {}
-  riskPct = k==='green' ? (t.riskGreen ?? 0.01) : (t.riskYellow ?? 0.005)
-  $('risk-green').style.cssText = k==='green' ? 'background:var(--green);border-color:var(--green);color:#fff' : ''
-  $('risk-yellow').style.cssText = k==='yellow' ? 'background:var(--amber);border-color:var(--amber);color:#fff' : ''
-  renderCalc()
+  const t = snapshot?.trading || {};
+  riskPct = k === "green" ? t.riskGreen ?? 0.01 : t.riskYellow ?? 5e-3;
+  $("risk-green").style.cssText = k === "green" ? "background:var(--green);border-color:var(--green);color:#fff" : "";
+  $("risk-yellow").style.cssText = k === "yellow" ? "background:var(--amber);border-color:var(--amber);color:#fff" : "";
+  renderCalc();
+};
+function queuedTrades() {
+  return queue().filter((e) => e.kind === "tradeAdd").map((e) => e.payload);
 }
-// queued trades not yet on the laptop → count their cash + risk locally, so discipline holds offline
-function queuedTrades(){ return queue().filter(e => e.kind==='tradeAdd').map(e => e.payload) }
-function effectiveTrading(){
-  const t = snapshot?.trading || {}
-  const q = queuedTrades()
-  const qCash = q.reduce((s,x)=> s + x.size*x.entry, 0)
-  const qRisk = q.reduce((s,x)=> s + x.size*Math.abs(x.entry-x.stop), 0)
+function effectiveTrading() {
+  const t = snapshot?.trading || {};
+  const q = queuedTrades();
+  const qCash = q.reduce((s, x) => s + x.size * x.entry, 0);
+  const qRisk = q.reduce((s, x) => s + x.size * Math.abs(x.entry - x.stop), 0);
   return {
-    account: t.tradingCapital ?? 0,               // capital unchanged by buying
-    fund: r2((t.brokerCash ?? 0) - qCash),         // free cash drops
-    openRisk: r2((t.openRisk ?? 0) + qRisk),        // risk rises
+    account: t.tradingCapital ?? 0,
+    fund: r2((t.brokerCash ?? 0) - qCash),
+    openRisk: r2((t.openRisk ?? 0) + qRisk),
     ceilingPct: t.ceilingPct ?? 0.05,
     queuedCount: q.length
-  }
+  };
 }
-function renderCalc(){
-  const e = effectiveTrading()
-  const entry = Number(($('c-entry').value||'').replace(',','.'))
-  const stop = Number(($('c-stop').value||'').replace(',','.'))
-  const rpu = Math.abs(entry-stop)
-  const budget = r2(e.account*riskPct)
-  const ceiling = r2(e.account*e.ceilingPct)
-  const room = r2(ceiling - e.openRisk)
-  const raw = rpu===0?0:r4(budget/rpu)
-  const maxCash = entry>0?r4(e.fund/entry):0
-  const maxRoom = rpu===0?0:r4(Math.max(room,0)/rpu)
-  const finalSize = rpu===0?0:(room < budget/2 ? 0 : Math.min(raw,maxCash,maxRoom))
-  let decision='Enter entry & stop', color='var(--muted)'
-  if (rpu>0){
-    if (room<=0){ decision='STOP — 5% ceiling'; color='var(--rose)' }
-    else if (room>=budget){ decision='TAKE IT — room is fine'; color='var(--green)' }
-    else { decision='CAUTION — A+ only'; color='var(--amber)' }
+function renderCalc() {
+  const e = effectiveTrading();
+  const entry = Number(($("c-entry").value || "").replace(",", "."));
+  const stop = Number(($("c-stop").value || "").replace(",", "."));
+  const rpu = Math.abs(entry - stop);
+  const budget = r2(e.account * riskPct);
+  const ceiling = r2(e.account * e.ceilingPct);
+  const room = r2(ceiling - e.openRisk);
+  const raw = rpu === 0 ? 0 : r4(budget / rpu);
+  const maxCash = entry > 0 ? r4(e.fund / entry) : 0;
+  const maxRoom = rpu === 0 ? 0 : r4(Math.max(room, 0) / rpu);
+  const finalSize = rpu === 0 ? 0 : room < budget / 2 ? 0 : Math.min(raw, maxCash, maxRoom);
+  let decision = "Enter entry & stop", color = "var(--muted)";
+  if (rpu > 0) {
+    if (room <= 0) {
+      decision = "STOP — 5% ceiling";
+      color = "var(--rose)";
+    } else if (room >= budget) {
+      decision = "TAKE IT — room is fine";
+      color = "var(--green)";
+    } else {
+      decision = "CAUTION — A+ only";
+      color = "var(--amber)";
+    }
   }
-  $('c-size').textContent = finalSize
-  $('c-decision').textContent = decision; $('c-decision').style.background = color
-  $('c-cash').textContent = euro(r2(finalSize*entry))
-  $('c-risk').textContent = euro(r2(finalSize*rpu))
-  $('c-room').textContent = euro(room)
-  $('c-log').disabled = !(finalSize>0 && $('c-instrument').value.trim())
-  $('c-log').dataset.size = finalSize; $('c-log').dataset.entry = entry; $('c-log').dataset.stop = stop
+  $("c-size").textContent = finalSize;
+  $("c-decision").textContent = decision;
+  $("c-decision").style.background = color;
+  $("c-cash").textContent = euro(r2(finalSize * entry));
+  $("c-risk").textContent = euro(r2(finalSize * rpu));
+  $("c-room").textContent = euro(room);
+  $("c-log").disabled = !(finalSize > 0 && $("c-instrument").value.trim());
+  $("c-log").dataset.size = finalSize;
+  $("c-log").dataset.entry = entry;
+  $("c-log").dataset.stop = stop;
 }
 window.logTrade = () => {
-  const b = $('c-log')
-  const payload = { date:localDate(), instrument:$('c-instrument').value.trim(),
-    light: riskPct>=0.01?'Green':'Yellow', setup:$('c-setup').value||null,
-    entry:Number(b.dataset.entry), stop:Number(b.dataset.stop), size:Number(b.dataset.size), note:null }
-  enqueue({ kind:'tradeAdd', payload })
-  $('c-entry').value=''; $('c-stop').value=''; $('c-instrument').value=''; $('c-setup').value=''
-  renderCalc()
-  $('c-msg').textContent = navigator.onLine ? 'Trade sent — the laptop opens it within ~20s. ✓' : 'Saved on the phone — sends when online. ✓'
-  setTimeout(()=>{ $('c-msg').textContent='' }, 3500)
-}
+  const b = $("c-log");
+  const payload = {
+    date: localDate(),
+    instrument: $("c-instrument").value.trim(),
+    light: riskPct >= 0.01 ? "Green" : "Yellow",
+    setup: $("c-setup").value || null,
+    entry: Number(b.dataset.entry),
+    stop: Number(b.dataset.stop),
+    size: Number(b.dataset.size),
+    note: null
+  };
+  enqueue({ kind: "tradeAdd", payload });
+  $("c-entry").value = "";
+  $("c-stop").value = "";
+  $("c-instrument").value = "";
+  $("c-setup").value = "";
+  renderCalc();
+  $("c-msg").textContent = navigator.onLine ? "Trade sent — the laptop opens it within ~20s. ✓" : "Saved on the phone — sends when online. ✓";
+  setTimeout(() => {
+    $("c-msg").textContent = "";
+  }, 3500);
+};
 window.trailPos = (key) => {
-  const v = prompt('New (higher) stop:'); if (v===null) return
-  const s = Number(v.replace(',','.')); if (!(s>0)) return
-  enqueue({ kind:'tradeTrail', payload:{ tradeKey:key, newStop:s } })
-}
+  const v = prompt("New (higher) stop:");
+  if (v === null) return;
+  const s = Number(v.replace(",", "."));
+  if (!(s > 0)) return;
+  enqueue({ kind: "tradeTrail", payload: { tradeKey: key, newStop: s } });
+};
 window.pricePos = (key) => {
-  const v = prompt('Current market price:'); if (v===null) return
-  const p = Number(v.replace(',','.')); if (!(p>0)) return
-  enqueue({ kind:'tradeSetPrice', payload:{ tradeKey:key, price:p } })
-}
+  const v = prompt("Current market price:");
+  if (v === null) return;
+  const p = Number(v.replace(",", "."));
+  if (!(p > 0)) return;
+  enqueue({ kind: "tradeSetPrice", payload: { tradeKey: key, price: p } });
+};
 window.closePos = (key, size) => {
-  const v = prompt('Exit price (closes the position):'); if (v===null) return
-  const x = Number(v.replace(',','.')); if (!(x>0)) return
-  enqueue({ kind:'tradeClose', payload:{ tradeKey:key, exit:x } })
-}
+  const v = prompt("Exit price (closes the position):");
+  if (v === null) return;
+  const x = Number(v.replace(",", "."));
+  if (!(x > 0)) return;
+  enqueue({ kind: "tradeClose", payload: { tradeKey: key, exit: x } });
+};
 window.editPos = (key) => {
-  const o = (snapshot?.openTrades||[]).find(x => x.key===key); if (!o) return
-  const entry = prompt('Entry price:', o.entry); if (entry===null) return
-  const stop = prompt('Stop price (initial — R basis):', o.stop); if (stop===null) return
-  const size = prompt('Size (shares/units):', o.size); if (size===null) return
-  const payload = { tradeKey:key }
-  const e=Number(String(entry).replace(',','.')), s=Number(String(stop).replace(',','.')), sz=Number(String(size).replace(',','.'))
-  if (e>0) payload.entry=e
-  if (s>0) payload.stop=s
-  if (sz>0) payload.size=sz
-  if (e===s){ alert('Entry and stop cannot be equal.'); return }
-  enqueue({ kind:'tradeUpdate', payload })
-}
-
-function renderTrading(){
-  const t = snapshot?.trading || {}
-  const e = effectiveTrading()
-  const age = snapshot?._updatedAt ? Math.round((Date.now()-new Date(snapshot._updatedAt).getTime())/60000) : null
-  $('trade-fresh').textContent = age===null?'':age<2?'· fresh':age<60?`· ${age}m ago`:`· ${Math.round(age/60)}h ago`
-  $('trading').innerHTML = `
+  const o = (snapshot?.openTrades || []).find((x) => x.key === key);
+  if (!o) return;
+  const entry = prompt("Entry price:", o.entry);
+  if (entry === null) return;
+  const stop = prompt("Stop price (initial — R basis):", o.stop);
+  if (stop === null) return;
+  const size = prompt("Size (shares/units):", o.size);
+  if (size === null) return;
+  const payload = { tradeKey: key };
+  const e = Number(String(entry).replace(",", ".")), s = Number(String(stop).replace(",", ".")), sz = Number(String(size).replace(",", "."));
+  if (e > 0) payload.entry = e;
+  if (s > 0) payload.stop = s;
+  if (sz > 0) payload.size = sz;
+  if (e === s) {
+    alert("Entry and stop cannot be equal.");
+    return;
+  }
+  enqueue({ kind: "tradeUpdate", payload });
+};
+function renderTrading() {
+  const t = snapshot?.trading || {};
+  const e = effectiveTrading();
+  const age = snapshot?._updatedAt ? Math.round((Date.now() - new Date(snapshot._updatedAt).getTime()) / 6e4) : null;
+  $("trade-fresh").textContent = age === null ? "" : age < 2 ? "· fresh" : age < 60 ? `· ${age}m ago` : `· ${Math.round(age / 60)}h ago`;
+  $("trading").innerHTML = `
     <div class="stat"><div class="l">Capital</div><div class="v">${euro(e.account)}</div></div>
     <div class="stat"><div class="l">Free cash</div><div class="v">${euro(e.fund)}</div></div>
-    <div class="stat"><div class="l">Open risk</div><div class="v" style="color:${e.openRisk>0?'var(--rose)':'var(--ink)'}">${euro(e.openRisk)}</div></div>`
-  $('risk-note').textContent = e.queuedCount>0
-    ? `Includes ${e.queuedCount} trade(s) you queued here, not yet on the laptop.`
-    : `Light on the laptop: ${t.currentLight||'—'} · ceiling ${euro(r2(e.account*e.ceilingPct))}`
-  const open = snapshot?.openTrades || []
-  const queuedOpen = queuedTrades().map(q => `<div class="row"><span><b>${q.instrument}</b> <span class="small muted">${q.size} @ ${q.entry} · ⏳ sending</span></span></div>`).join('')
-  $('positions').innerHTML = queuedOpen + (open.map(o => {
-    const eff = o.currentStop ?? o.stop, riskFree = eff>=o.entry
-    const worth = o.currentPrice ? ` · worth ${euro(o.size*o.currentPrice)}` : ''
+    <div class="stat"><div class="l">Open risk</div><div class="v" style="color:${e.openRisk > 0 ? "var(--rose)" : "var(--ink)"}">${euro(e.openRisk)}</div></div>`;
+  $("risk-note").textContent = e.queuedCount > 0 ? `Includes ${e.queuedCount} trade(s) you queued here, not yet on the laptop.` : `Light on the laptop: ${t.currentLight || "—"} · ceiling ${euro(r2(e.account * e.ceilingPct))}`;
+  const open = snapshot?.openTrades || [];
+  const queuedOpen = queuedTrades().map((q) => `<div class="row"><span><b>${q.instrument}</b> <span class="small muted">${q.size} @ ${q.entry} · ⏳ sending</span></span></div>`).join("");
+  $("positions").innerHTML = queuedOpen + (open.map((o) => {
+    const eff = o.currentStop ?? o.stop, riskFree = eff >= o.entry;
+    const worth = o.currentPrice ? ` · worth ${euro(o.size * o.currentPrice)}` : "";
     return `<div class="row" style="flex-wrap:wrap"><span style="flex:1;min-width:150px"><b>${o.instrument}</b>
       <span class="small muted">${o.size} @ ${o.entry} · stop ${eff}${worth}</span>
-      <div class="small" style="color:${riskFree?'var(--green)':'var(--amber)'}">${riskFree?'🛡️ risk-free':'🔥 at risk'}</div></span>
+      <div class="small" style="color:${riskFree ? "var(--green)" : "var(--amber)"}">${riskFree ? "🛡️ risk-free" : "🔥 at risk"}</div></span>
       <span class="flexr" style="gap:5px;flex-wrap:wrap">
         <button class="btn-line" style="padding:6px 9px;font-size:12px" onclick="pricePos('${o.key}')">€ price</button>
         <button class="btn-line" style="padding:6px 9px;font-size:12px" onclick="trailPos('${o.key}')">⬆ trail</button>
         <button class="btn-line" style="padding:6px 9px;font-size:12px" onclick="editPos('${o.key}')">✎ edit</button>
         <button class="btn-line" style="padding:6px 9px;font-size:12px" onclick="closePos('${o.key}',${o.size})">close</button>
-      </span></div>`
-  }).join('') || (queuedOpen ? '' : '<div class="small muted" style="padding:6px 2px">flat — all cash, all calm</div>'))
-  renderRecentTrades()
-  renderWatchlist()
+      </span></div>`;
+  }).join("") || (queuedOpen ? "" : '<div class="small muted" style="padding:6px 2px">flat — all cash, all calm</div>'));
+  renderRecentTrades();
+  renderWatchlist();
 }
-
-function renderRecentTrades(){
-  const rows = snapshot?.recentTrades || []
-  if (rows.length===0){ $('recent-trades').innerHTML = '<div class="small muted" style="padding:6px 2px">No closed trades yet — written trades show here once the laptop applies them.</div>'; return }
-  $('recent-trades').innerHTML = rows.map(t => {
-    const net = (t.net ?? 0), color = net>=0?'var(--green)':'var(--rose)'
-    const rTxt = (t.r!==null&&t.r!==undefined) ? `${t.r>=0?'+':''}${t.r.toFixed(2)}R` : '—'
-    const setup = t.setup ? ` · ${t.setup}` : ''
+function renderRecentTrades() {
+  const rows = snapshot?.recentTrades || [];
+  if (rows.length === 0) {
+    $("recent-trades").innerHTML = '<div class="small muted" style="padding:6px 2px">No closed trades yet — written trades show here once the laptop applies them.</div>';
+    return;
+  }
+  $("recent-trades").innerHTML = rows.map((t) => {
+    const net = t.net ?? 0, color = net >= 0 ? "var(--green)" : "var(--rose)";
+    const rTxt = t.r !== null && t.r !== void 0 ? `${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)}R` : "—";
+    const setup = t.setup ? ` · ${t.setup}` : "";
     return `<div class="row" style="flex-wrap:wrap"><span style="flex:1;min-width:140px"><b>${t.instrument}</b>
       <span class="small muted">${t.date}${setup} · ${t.entry}→${t.exit}</span></span>
-      <span style="text-align:right;white-space:nowrap"><b style="color:${color}">${net>=0?'+':''}${euro(net)}</b> <span class="small muted">${rTxt}</span></span></div>`
-  }).join('')
+      <span style="text-align:right;white-space:nowrap"><b style="color:${color}">${net >= 0 ? "+" : ""}${euro(net)}</b> <span class="small muted">${rTxt}</span></span></div>`;
+  }).join("");
 }
-
-// this week's names, then every earlier week she has — collapsed, newest first, exactly the
-// way the laptop shows them. Read-only here: the watchlist is written during the Sunday
-// routine, and the laptop stays the source of truth.
-let watchHistoryOpen = false
-window.toggleWatchHistory = () => { watchHistoryOpen = !watchHistoryOpen; renderWatchlist(); return false }
-
-function renderWatchlist(){
-  const sc = snapshot?.scan || {}
-  const wl = snapshot?.watchlist || []
-  const lightDot = (l) => l==='Green'?'🟢':l==='Yellow'?'🟡':l==='Red'?'🔴':''
-  $('watch-week').textContent = sc.scanDate ? `· scanned ${sc.scanDate}` : ''
-  const lights = (sc.bigCapLight||sc.smallMidLight)
-    ? `<div class="small" style="margin-bottom:8px">Big-cap ${lightDot(sc.bigCapLight)||'—'} · Breadth ${lightDot(sc.smallMidLight)||'—'}${sc.sectors?` · <span class="muted">${sc.sectors}</span>`:''}</div>`
-    : ''
-
-  // the same 1-2-3 rank as the laptop: 1 is what she said she would buy first
-  const PRIO = { 1: 'var(--green)', 2: 'var(--amber)', 3: 'var(--muted)' }
-  const prioDot = (p) => PRIO[p]
-    ? `<span style="display:inline-grid;place-items:center;width:19px;height:19px;border-radius:50%;background:${PRIO[p]};color:#fff;font-size:11px;font-weight:700;flex:none">${p}</span>`
-    : ''
+let watchHistoryOpen = false;
+window.toggleWatchHistory = () => {
+  watchHistoryOpen = !watchHistoryOpen;
+  renderWatchlist();
+  return false;
+};
+function renderWatchlist() {
+  const sc = snapshot?.scan || {};
+  const wl = snapshot?.watchlist || [];
+  const lightDot = (l) => l === "Green" ? "🟢" : l === "Yellow" ? "🟡" : l === "Red" ? "🔴" : "";
+  $("watch-week").textContent = sc.scanDate ? `· scanned ${sc.scanDate}` : "";
+  const lights = sc.bigCapLight || sc.smallMidLight ? `<div class="small" style="margin-bottom:8px">Big-cap ${lightDot(sc.bigCapLight) || "—"} · Breadth ${lightDot(sc.smallMidLight) || "—"}${sc.sectors ? ` · <span class="muted">${sc.sectors}</span>` : ""}</div>` : "";
+  const PRIO = { 1: "var(--green)", 2: "var(--amber)", 3: "var(--muted)" };
+  const prioDot = (p) => PRIO[p] ? `<span style="display:inline-grid;place-items:center;width:19px;height:19px;border-radius:50%;background:${PRIO[p]};color:#fff;font-size:11px;font-weight:700;flex:none">${p}</span>` : "";
   const row = (w) => {
-    const tags = [w.capType, w.sector, w.timeframe].filter(Boolean).join(' · ')
-    const note = w.note ? `<div class="small muted">${w.note}</div>` : ''
+    const tags = [w.capType, w.sector, w.timeframe].filter(Boolean).join(" · ");
+    const note = w.note ? `<div class="small muted">${w.note}</div>` : "";
     return `<div class="row" style="flex-wrap:wrap"><span class="flexr" style="flex:1;min-width:150px;align-items:flex-start">
-      ${prioDot(w.priority)}<span style="flex:1"><b>${lightDot(w.light)} ${w.instrument}</b>${tags?` <span class="small muted">${tags}</span>`:''}${note}</span></span></div>`
-  }
-  // rated names first within a week, unrated last — matching the laptop's ordering
-  const byPrio = (a, b) => (a.priority || 9) - (b.priority || 9)
-
-  // older entries carry a week; anything without one is treated as this week (older snapshots)
-  const thisWeek = wl.filter(w => !w.week || w.week === currentWeekKey())
-  const older = wl.filter(w => w.week && w.week !== currentWeekKey())
-  const weeks = [...new Set(older.map(w => w.week))].sort().reverse()
+      ${prioDot(w.priority)}<span style="flex:1"><b>${lightDot(w.light)} ${w.instrument}</b>${tags ? ` <span class="small muted">${tags}</span>` : ""}${note}</span></span></div>`;
+  };
+  const byPrio = (a, b) => (a.priority || 9) - (b.priority || 9);
+  const thisWeek = wl.filter((w) => !w.week || w.week === currentWeekKey());
+  const older = wl.filter((w) => w.week && w.week !== currentWeekKey());
+  const weeks = [...new Set(older.map((w) => w.week))].sort().reverse();
   const dayLabel = (iso) => {
-    const [y,m,d] = iso.split('-').map(Number)
-    return new Date(y, m-1, d).toLocaleDateString('en-GB', { day:'2-digit', month:'short' })
-  }
-
-  thisWeek.sort(byPrio); older.sort(byPrio)
-  const head = thisWeek.length === 0
-    ? '<div class="small muted" style="padding:6px 2px">No names this week — an empty watchlist is a valid watchlist.</div>'
-    : thisWeek.map(row).join('')
-
-  const history = weeks.length === 0 ? '' :
-    `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+  };
+  thisWeek.sort(byPrio);
+  older.sort(byPrio);
+  const head = thisWeek.length === 0 ? '<div class="small muted" style="padding:6px 2px">No names this week — an empty watchlist is a valid watchlist.</div>' : thisWeek.map(row).join("");
+  const history = weeks.length === 0 ? "" : `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
        <a href="#" onclick="return toggleWatchHistory()" style="color:var(--blue);font-weight:700;font-size:13px">
-         ${watchHistoryOpen ? '▾ hide earlier weeks' : `▸ earlier weeks · ${older.length} name${older.length===1?'':'s'}`}
+         ${watchHistoryOpen ? "▾ hide earlier weeks" : `▸ earlier weeks · ${older.length} name${older.length === 1 ? "" : "s"}`}
        </a>
-       ${watchHistoryOpen ? weeks.map(wk => `
+       ${watchHistoryOpen ? weeks.map((wk) => `
          <div style="margin-top:9px">
            <div class="small muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.04em">Week of ${dayLabel(wk)}</div>
-           ${older.filter(w => w.week === wk).map(row).join('')}
-         </div>`).join('') : ''}
-     </div>`
-
-  $('watchlist').innerHTML = lights + head + history
+           ${older.filter((w) => w.week === wk).map(row).join("")}
+         </div>`).join("") : ""}
+     </div>`;
+  $("watchlist").innerHTML = lights + head + history;
 }
-
-/** The Sunday that starts this week — same rule as the laptop's weekOf(). */
-function currentWeekKey(){
-  const d = new Date()
-  const sun = new Date(d)
-  sun.setDate(d.getDate() - d.getDay())
-  return localDate(sun)
+function currentWeekKey() {
+  const d = new Date();
+  const sun = new Date(d);
+  sun.setDate(d.getDate() - d.getDay());
+  return localDate(sun);
 }
-
-// ── queue plumbing ──
-// Why this is careful: an entry that fails to send is invisible money. It sits in this queue
-// while she believes it is logged, and the laptop has no idea it exists. So the queue retries
-// on its own, and when it cannot send it says WHY instead of quietly waiting.
-let lastSendError = null
-
-/**
- * A stable id created on THIS phone, before anything is sent.
- *
- * On a patchy connection an insert can succeed while the reply is lost. The entry then looks
- * unsent, gets retried, and arrives twice — a tip logged double, which is worse than one
- * logged late. The laptop skips any id it has already applied, so a retry is harmless.
- */
-function newId(){
-  try { if (crypto && crypto.randomUUID) return crypto.randomUUID() } catch {}
-  return 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
-}
-
-function enqueue(ev){
-  const q=queue(); q.push({ ...ev, cid: ev.cid || newId() }); setQueue(q); renderPending(); flushQueue()
-}
-
-async function flushQueue(){
-  const q = queue()
-  if (!q.length) { lastSendError = null; renderPending(); return }
-  if (!navigator.onLine){ lastSendError = 'offline'; renderPending(); return }
-  if (!sb){ lastSendError = 'not connected'; renderPending(); return }
-  let data
+let lastSendError = null;
+function newId() {
   try {
-    ({ data } = await sb.auth.getSession())
-  } catch { lastSendError = 'cannot reach the server'; renderPending(); return }
-  if (!data || !data.session){ lastSendError = 'signed out'; renderPending(); return }
-
-  const remaining = []
-  let failure = null
-  for (const ev of q){
+    if (crypto && crypto.randomUUID) return crypto.randomUUID();
+  } catch {
+  }
+  return "e" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+function enqueue(ev) {
+  const q = queue();
+  q.push({ ...ev, cid: ev.cid || newId() });
+  setQueue(q);
+  renderPending();
+  flushQueue();
+}
+async function flushQueue() {
+  const q = queue();
+  if (!q.length) {
+    lastSendError = null;
+    renderPending();
+    return;
+  }
+  if (!navigator.onLine) {
+    lastSendError = "offline";
+    renderPending();
+    return;
+  }
+  if (!sb) {
+    lastSendError = "not connected";
+    renderPending();
+    return;
+  }
+  let data;
+  try {
+    ({ data } = await sb.auth.getSession());
+  } catch {
+    lastSendError = "cannot reach the server";
+    renderPending();
+    return;
+  }
+  if (!data || !data.session) {
+    lastSendError = "signed out";
+    renderPending();
+    return;
+  }
+  const remaining = [];
+  let failure = null;
+  for (const ev of q) {
     try {
-      // the id rides inside the payload, so no change is needed to the cloud table
-      const payload = ev.cid ? { ...ev.payload, _cid: ev.cid } : ev.payload
-      const { error } = await sb.from('sync_events').insert({ kind:ev.kind, payload, user_id:data.session.user.id })
-      if (error){ remaining.push(ev); failure = error.message || 'the server refused it' }
-    } catch (e) { remaining.push(ev); failure = (e && e.message) || 'the send failed' }
-  }
-  setQueue(remaining)
-  lastSendError = remaining.length ? failure : null
-  renderPending()
-}
-
-function renderPending(){
-  const n = queue().length
-  const el = $('pending-banner')
-  el.classList.toggle('hidden', n===0)
-  if (!n) return
-  const why = lastSendError === 'offline' ? "you're offline — they'll go on their own when you have signal"
-    : lastSendError === 'signed out' ? `<b>you've been signed out</b> — <a href="#" onclick="return reconnect()"><b>sign in again</b></a> and they'll send straight away`
-    : lastSendError ? `couldn't send yet: ${lastSendError} — it keeps trying`
-    : 'sending…'
-  el.innerHTML = `<b>${n} item${n===1?'':'s'} not on the laptop yet</b> — ${why}. Nothing is lost.`
-}
-
-function render(){
-  if (!snapshot) return
-  const s = snapshot
-  const age = s._updatedAt ? Math.round((Date.now()-new Date(s._updatedAt).getTime())/60000) : null
-  $('freshness').textContent = age===null?'':age<2?'· fresh':age<60?`· ${age}m ago`:`· ${Math.round(age/60)}h ago — updates when the laptop runs`
-  $('networth').textContent = euro(s.netWorth); $('corefi').textContent = euro(s.coreFi)
-  $('goals').innerHTML=''
-  for (const g of (s.goals||[]).slice(0,3)){
-    const d=document.createElement('div'); d.style.marginTop='8px'
-    const color = g.name.toLowerCase().includes('emergency')?'var(--green)':'var(--blue)'
-    d.innerHTML = `<div style="display:flex;justify-content:space-between;font-size:13px"><b>${g.emoji} ${g.name}</b><span class="muted">${euro(g.current)} / ${euro(g.target,0)}</span></div>
-      <div class="bar"><div class="fill" style="width:${Math.min(100,g.pct*100)}%;background:${color}"></div></div>`
-    $('goals').appendChild(d)
-  }
-  const m = s.month||{}
-  $('month').innerHTML = ['Income','Expenses','Invested'].map((l,i)=>{
-    const v=[m.income,m.expenses,m.invested][i]||0, c=['var(--green)',v<0?'var(--green)':'var(--rose)','var(--blue)'][i]
-    return `<div class="stat"><div class="l">${l}</div><div class="v" style="color:${c}">${spentEuro(v)}</div></div>` }).join('')
-  renderRates(m)
-  // the laptop's two lines: a sale is money back to her cash, a refund is money back on spending
-  $('month-note').innerHTML = [
-    m.takenOut>0 ? `You also sold <b>${euro(m.takenOut)}</b> of investments. That money came back to your cash, so it is neither income nor spending.` : '',
-    m.refunded>0 ? `Expenses are after <b>${euro(m.refunded)}</b> you got back from refunds, which are not income.` : ''
-  ].filter(Boolean).join('<br>')
-  renderWho(s.who)
-  renderBuckets(s.buckets)
-  renderAllTime(s.allTime)
-  // the same month view as the laptop's Home: money now vs the last count of last month
-  const g = s.growth
-  if (!g || g.close===null || g.close===undefined){
-    $('growth-card').classList.add('hidden')
-  } else {
-    $('growth-card').classList.remove('hidden')
-    const sgn = (v) => v===null||v===undefined ? '—' : (v===0 ? euro(0) : (v>0?'+':'−')+euro(Math.abs(v)))
-    const col = (v) => v===null||v===undefined ? 'var(--muted)' : v>0 ? 'var(--green)' : v<0 ? 'var(--rose)' : 'var(--muted)'
-    const d = g.openDate ? `${g.openDate.slice(8)}.${g.openDate.slice(5,7)}` : ''
-    $('growth-since').textContent = g.openDate ? (g.partial ? `· since you started ${d}` : `· since last month ${d}`) : ''
-    // net worth itself is in "At a glance" — here the month's change is the headline
-    const noChange = g.change===null||g.change===undefined
-    $('growth-now').innerHTML = noChange ? euro(g.close) : `<span style="color:${col(g.change)}">${sgn(g.change)}</span>`
-    $('growth-change').innerHTML = noChange ? ''
-      : `<span class="muted">this month${g.pct!==null&&g.pct!==undefined?` · ${g.pct>0?'+':''}${g.pct.toFixed(1)}%`:''} · now ${euro(g.close)}</span>`
-    // cash never moves by itself, so its leftover is shown as "not logged", not as growth
-    const hasSplit = g.market!==null && g.market!==undefined
-    $('growth-split').innerHTML = (g.byItself===null||g.byItself===undefined) ? ''
-      : hasSplit
-        ? `you put in <b class="ink">${sgn(r2((g.moved||0)+(g.unlogged||0)))}</b> · market <b style="color:${col(g.market)}">${sgn(g.market)}</b>`
-        : `you put in <b class="ink">${sgn(g.moved)}</b> · grew by itself <b style="color:${col(g.byItself)}">${sgn(g.byItself)}</b>`
-    const first = g.firstCounted || []
-    $('growth-accounts').innerHTML = g.clean === false && first.length
-      ? `<div class="small amber" style="text-align:center">${first.map(f=>f.name).join(' and ')} counted for the first time — that money was there before, so it is not growth. Only accounts counted at both ends are compared.</div>`
-      : ''
-  }
-  renderWeek(s.week)
-  renderPlan(s.plan)
-  if (s.goalPlan) renderGoals(s.goalPlan, s.pots||[]); else renderPots(s.pots||[])
-  renderTrips(s.trips, s.tripYears, s.tripsToSort)
-  renderWeeks(s.weeks)
-  const entries = s.monthEntries||[]
-  const entryRow = (t) => {
-        const sign = t.direction==='OUT' ? '−' : t.direction==='IN' ? '+' : ''
-        // a buy keeps its minus — the cash really did leave — but wears the invest colour,
-        // because that money changed shape rather than disappearing (same rule as the laptop)
-        // paying back Dad is a move like a transfer: the debt falls with the cash
-        const color = BUY_SET.has(t.type) ? 'var(--blue)'
-          : t.type==='Debt repayment' ? 'var(--violet)'
-          : t.direction==='OUT' ? 'var(--rose)' : t.direction==='IN' ? 'var(--green)' : 'var(--violet)'
-        const label = t.direction==='TRANSFER' ? `${t.account} → ${t.toAccount||'?'}` : (t.category ? `${t.type} · ${t.category}` : t.type)
-        const emoji = EMOJI[t.category] || EMOJI[t.type] || ''
-        const note = (t.note ? ` <span class="small muted">${t.note}</span>` : '') + (t.countsIn ? ` <span class="small muted">· counts in ${new Date(`${t.countsIn}-01T00:00:00`).toLocaleDateString('en-GB',{month:'long'})}</span>` : '')
-        const who = (t.forWhom ? ` <span class="small muted">· ${FOR_LABEL[t.forWhom]}</span>` : '') + (t.trip ? ` <span class="small muted">· ✈️ ${t.trip}</span>` : '')
-        const gain = (t.gain!==null && t.gain!==undefined) ? ` <span class="small" style="color:${t.gain>=0?'var(--green)':'var(--rose)'};font-weight:700">gain ${t.gain>=0?'+':'−'}${euro(Math.abs(t.gain))}</span>` : ''
-        return `<div class="row"><span style="flex:1"><b>${emoji} ${label}</b>${gain}${who}${note}<div class="small muted">${t.date} · ${t.account}</div></span>
-          <b style="color:${color};white-space:nowrap">${sign}${euro(t.amount)}</b></div>`
+      const payload = ev.cid ? { ...ev.payload, _cid: ev.cid } : ev.payload;
+      const { error } = await sb.from("sync_events").insert({ kind: ev.kind, payload, user_id: data.session.user.id });
+      if (error) {
+        remaining.push(ev);
+        failure = error.message || "the server refused it";
       }
-  // the five newest open; the rest fold away — the page is long and this list grows all month
-  $('entries').innerHTML = entries.length===0
-    ? '<div class="small muted" style="padding:6px 2px">Nothing logged this month yet.</div>'
-    : entries.slice(0, 5).map(entryRow).join('')
-      + (entries.length > 5 ? `<details><summary class="small" style="cursor:pointer;color:var(--blue);font-weight:600;padding:6px 2px">show all ${entries.length} entries</summary>${entries.slice(5).map(entryRow).join('')}</details>` : '')
-  renderWhere(entries)
-  renderHave(s.have)
-  // Transfers and investing can also touch Scalable / Tagesgeld — parking trading money on a
-  // red light, or paying for gold — exactly as the laptop allows.
-  ACCOUNTS = s.cashAccounts || []
-  PARKING = s.parkingAccounts || []
-  renderAccountOptions()
-  if (tab==='trading') renderTrading()
-  validate()
+    } catch (e) {
+      remaining.push(ev);
+      failure = e && e.message || "the send failed";
+    }
+  }
+  setQueue(remaining);
+  lastSendError = remaining.length ? failure : null;
+  renderPending();
 }
-
-// Your accounts — the very rows the laptop's Have draws (built once, on the laptop): each account
-// split into its pots and what is free, the change since the end of last month, and for
-// investments what she added versus what the holding did by itself. Striped = not mine.
-function renderHave(h){
-  const head = $('have-head'), card = $('have')
-  if (!h){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  const sgn = (v) => v===null||v===undefined ? '—' : (v===0 ? euro(0) : (v>0?'+':'−')+euro(Math.abs(v)))
-  const col = (v) => v===null||v===undefined ? 'var(--muted)' : v>0 ? 'var(--green)' : v<0 ? 'var(--rose)' : 'var(--muted)'
-  const paint = (seg) => seg.notMine
-    ? 'repeating-linear-gradient(45deg,#9c7f45 0 4px,#cdb88c 4px 8px)'
-    : seg.role==='emergency' ? '#1f5136' : '#2c5282'
-  const rows = (h.everyday||[]).map(r => {
-    const scale = Math.max(r.total, r.named) || 1
-    const bar = r.total > 0 ? r.segs.map(s => `<i style="display:inline-block;height:100%;width:${Math.min(100, s.amount/scale*100)}%;background:${paint(s)}"></i>`).join('') : ''
-    const parts = r.segs.map(s => `${s.label} ${euro(s.amount)}`).join(' · ')
-    const warn = r.over > 0 ? `<div class="small amber" style="margin-top:3px">pots promise ${euro(r.named)} but it holds ${euro(r.total)} — ${euro(r.over)} more than is there</div>` : ''
+function renderPending() {
+  const n = queue().length;
+  const el = $("pending-banner");
+  el.classList.toggle("hidden", n === 0);
+  if (!n) return;
+  const why = lastSendError === "offline" ? "you're offline — they'll go on their own when you have signal" : lastSendError === "signed out" ? `<b>you've been signed out</b> — <a href="#" onclick="return reconnect()"><b>sign in again</b></a> and they'll send straight away` : lastSendError ? `couldn't send yet: ${lastSendError} — it keeps trying` : "sending…";
+  el.innerHTML = `<b>${n} item${n === 1 ? "" : "s"} not on the laptop yet</b> — ${why}. Nothing is lost.`;
+}
+function render() {
+  if (!snapshot) return;
+  const s = snapshot;
+  const age = s._updatedAt ? Math.round((Date.now() - new Date(s._updatedAt).getTime()) / 6e4) : null;
+  $("freshness").textContent = age === null ? "" : age < 2 ? "· fresh" : age < 60 ? `· ${age}m ago` : `· ${Math.round(age / 60)}h ago — updates when the laptop runs`;
+  $("networth").textContent = euro(s.netWorth);
+  $("corefi").textContent = euro(s.coreFi);
+  $("goals").innerHTML = "";
+  for (const g2 of (s.goals || []).slice(0, 3)) {
+    const d = document.createElement("div");
+    d.style.marginTop = "8px";
+    const color = g2.name.toLowerCase().includes("emergency") ? "var(--green)" : "var(--blue)";
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;font-size:13px"><b>${g2.emoji} ${g2.name}</b><span class="muted">${euro(g2.current)} / ${euro(g2.target, 0)}</span></div>
+      <div class="bar"><div class="fill" style="width:${Math.min(100, g2.pct * 100)}%;background:${color}"></div></div>`;
+    $("goals").appendChild(d);
+  }
+  const m = s.month || {};
+  $("month").innerHTML = ["Income", "Expenses", "Invested"].map((l, i) => {
+    const v = [m.income, m.expenses, m.invested][i] || 0, c = ["var(--green)", v < 0 ? "var(--green)" : "var(--rose)", "var(--blue)"][i];
+    return `<div class="stat"><div class="l">${l}</div><div class="v" style="color:${c}">${spentEuro(v)}</div></div>`;
+  }).join("");
+  renderRates(m);
+  $("month-note").innerHTML = [
+    m.takenOut > 0 ? `You also sold <b>${euro(m.takenOut)}</b> of investments. That money came back to your cash, so it is neither income nor spending.` : "",
+    m.refunded > 0 ? `Expenses are after <b>${euro(m.refunded)}</b> you got back from refunds, which are not income.` : ""
+  ].filter(Boolean).join("<br>");
+  renderWho(s.who);
+  renderBuckets(s.buckets);
+  renderAllTime(s.allTime);
+  const g = s.growth;
+  if (!g || g.close === null || g.close === void 0) {
+    $("growth-card").classList.add("hidden");
+  } else {
+    $("growth-card").classList.remove("hidden");
+    const sgn = (v) => v === null || v === void 0 ? "—" : v === 0 ? euro(0) : (v > 0 ? "+" : "−") + euro(Math.abs(v));
+    const col = (v) => v === null || v === void 0 ? "var(--muted)" : v > 0 ? "var(--green)" : v < 0 ? "var(--rose)" : "var(--muted)";
+    const d = g.openDate ? `${g.openDate.slice(8)}.${g.openDate.slice(5, 7)}` : "";
+    $("growth-since").textContent = g.openDate ? g.partial ? `· since you started ${d}` : `· since last month ${d}` : "";
+    const noChange = g.change === null || g.change === void 0;
+    $("growth-now").innerHTML = noChange ? euro(g.close) : `<span style="color:${col(g.change)}">${sgn(g.change)}</span>`;
+    $("growth-change").innerHTML = noChange ? "" : `<span class="muted">this month${g.pct !== null && g.pct !== void 0 ? ` · ${g.pct > 0 ? "+" : ""}${g.pct.toFixed(1)}%` : ""} · now ${euro(g.close)}</span>`;
+    const hasSplit = g.market !== null && g.market !== void 0;
+    $("growth-split").innerHTML = g.byItself === null || g.byItself === void 0 ? "" : hasSplit ? `you put in <b class="ink">${sgn(r2((g.moved || 0) + (g.unlogged || 0)))}</b> · market <b style="color:${col(g.market)}">${sgn(g.market)}</b>` : `you put in <b class="ink">${sgn(g.moved)}</b> · grew by itself <b style="color:${col(g.byItself)}">${sgn(g.byItself)}</b>`;
+    const first = g.firstCounted || [];
+    $("growth-accounts").innerHTML = g.clean === false && first.length ? `<div class="small amber" style="text-align:center">${first.map((f) => f.name).join(" and ")} counted for the first time — that money was there before, so it is not growth. Only accounts counted at both ends are compared.</div>` : "";
+  }
+  renderWeek(s.week);
+  renderPlan(s.plan);
+  if (s.goalPlan) renderGoals(s.goalPlan, s.pots || []);
+  else renderPots(s.pots || []);
+  renderTrips(s.trips, s.tripYears, s.tripsToSort);
+  renderWeeks(s.weeks);
+  const entries = s.monthEntries || [];
+  const entryRow = (t) => {
+    const sign = t.direction === "OUT" ? "−" : t.direction === "IN" ? "+" : "";
+    const color = BUY_SET.has(t.type) ? "var(--blue)" : t.type === "Debt repayment" ? "var(--violet)" : t.direction === "OUT" ? "var(--rose)" : t.direction === "IN" ? "var(--green)" : "var(--violet)";
+    const label = t.direction === "TRANSFER" ? `${t.account} → ${t.toAccount || "?"}` : t.category ? `${t.type} · ${t.category}` : t.type;
+    const emoji = EMOJI[t.category] || EMOJI[t.type] || "";
+    const note = (t.note ? ` <span class="small muted">${t.note}</span>` : "") + (t.countsIn ? ` <span class="small muted">· counts in ${(new Date(`${t.countsIn}-01T00:00:00`)).toLocaleDateString("en-GB", { month: "long" })}</span>` : "");
+    const who = (t.forWhom ? ` <span class="small muted">· ${FOR_LABEL[t.forWhom]}</span>` : "") + (t.trip ? ` <span class="small muted">· ✈️ ${t.trip}</span>` : "");
+    const gain = t.gain !== null && t.gain !== void 0 ? ` <span class="small" style="color:${t.gain >= 0 ? "var(--green)" : "var(--rose)"};font-weight:700">gain ${t.gain >= 0 ? "+" : "−"}${euro(Math.abs(t.gain))}</span>` : "";
+    return `<div class="row"><span style="flex:1"><b>${emoji} ${label}</b>${gain}${who}${note}<div class="small muted">${t.date} · ${t.account}</div></span>
+          <b style="color:${color};white-space:nowrap">${sign}${euro(t.amount)}</b></div>`;
+  };
+  $("entries").innerHTML = entries.length === 0 ? '<div class="small muted" style="padding:6px 2px">Nothing logged this month yet.</div>' : entries.slice(0, 5).map(entryRow).join("") + (entries.length > 5 ? `<details><summary class="small" style="cursor:pointer;color:var(--blue);font-weight:600;padding:6px 2px">show all ${entries.length} entries</summary>${entries.slice(5).map(entryRow).join("")}</details>` : "");
+  renderWhere(entries);
+  renderHave(s.have);
+  ACCOUNTS = s.cashAccounts || [];
+  PARKING = s.parkingAccounts || [];
+  renderAccountOptions();
+  if (tab === "trading") renderTrading();
+  validate();
+}
+function renderHave(h) {
+  const head = $("have-head"), card = $("have");
+  if (!h) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
+  }
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  const sgn = (v) => v === null || v === void 0 ? "—" : v === 0 ? euro(0) : (v > 0 ? "+" : "−") + euro(Math.abs(v));
+  const col = (v) => v === null || v === void 0 ? "var(--muted)" : v > 0 ? "var(--green)" : v < 0 ? "var(--rose)" : "var(--muted)";
+  const paint = (seg) => seg.notMine ? "repeating-linear-gradient(45deg,#9c7f45 0 4px,#cdb88c 4px 8px)" : seg.role === "emergency" ? "#1f5136" : "#2c5282";
+  const rows = (h.everyday || []).map((r) => {
+    const scale = Math.max(r.total, r.named) || 1;
+    const bar = r.total > 0 ? r.segs.map((s) => `<i style="display:inline-block;height:100%;width:${Math.min(100, s.amount / scale * 100)}%;background:${paint(s)}"></i>`).join("") : "";
+    const parts = r.segs.map((s) => `${s.label} ${euro(s.amount)}`).join(" · ");
+    const warn = r.over > 0 ? `<div class="small amber" style="margin-top:3px">pots promise ${euro(r.named)} but it holds ${euro(r.total)} — ${euro(r.over)} more than is there</div>` : "";
     return `<div style="margin-bottom:10px">
       <div class="flexr" style="justify-content:space-between"><b>${r.name}</b>
         <span><b>${euro(r.total)}</b> <b style="color:${col(r.change)};margin-left:8px">${sgn(r.change)}</b></span></div>
       <div style="height:9px;border-radius:99px;overflow:hidden;background:#dfe8f1;margin-top:4px;white-space:nowrap;font-size:0">${bar}</div>
-      <div class="small muted" style="margin-top:3px">${r.whole ? parts : (parts ? parts + ' · ' : '') + `<b class="ink">free ${euro(r.free)}</b>`}</div>${warn}
-    </div>`
-  }).join('')
-  const inv = (h.invested||[]).map(a => {
-    const split = (a.change!==null && a.change!==undefined && a.added!==null && a.added!==undefined)
-      ? `<div class="small muted" style="text-align:right">${a.added<0?'took out '+euro(-a.added):'added '+sgn(a.added)} · ${a.change-a.added>=0?'gain':'loss'} <b style="color:${col(a.change-a.added)}">${sgn(Math.round((a.change-a.added)*100)/100)}</b></div>` : ''
+      <div class="small muted" style="margin-top:3px">${r.whole ? parts : (parts ? parts + " · " : "") + `<b class="ink">free ${euro(r.free)}</b>`}</div>${warn}
+    </div>`;
+  }).join("");
+  const inv = (h.invested || []).map((a) => {
+    const split = a.change !== null && a.change !== void 0 && a.added !== null && a.added !== void 0 ? `<div class="small muted" style="text-align:right">${a.added < 0 ? "took out " + euro(-a.added) : "added " + sgn(a.added)} · ${a.change - a.added >= 0 ? "gain" : "loss"} <b style="color:${col(a.change - a.added)}">${sgn(Math.round((a.change - a.added) * 100) / 100)}</b></div>` : "";
     return `<div class="row" style="display:block"><div class="flexr" style="justify-content:space-between"><span>${a.name}</span>
-      <span><b>${euro(a.balance)}</b> <b style="color:${col(a.change)};margin-left:8px">${sgn(a.change)}</b></span></div>${split}</div>`
-  }).join('')
-  // 2.0: holdings by what they are for (Core, short-term holds, tactical, legacy) — tap a group for its holdings
-  const H = h.holdings
-  const pctOf = (g) => g.putIn > 0 ? ` <span class="small">(${g.gain>=0?'+':''}${(g.gain/g.putIn*100).toFixed(1)}%)</span>` : ''
-  const groups = H ? (H.groups||[]).map(g => `<details class="row" style="display:block">
+      <span><b>${euro(a.balance)}</b> <b style="color:${col(a.change)};margin-left:8px">${sgn(a.change)}</b></span></div>${split}</div>`;
+  }).join("");
+  const H = h.holdings;
+  const pctOf = (g) => g.putIn > 0 ? ` <span class="small">(${g.gain >= 0 ? "+" : ""}${(g.gain / g.putIn * 100).toFixed(1)}%)</span>` : "";
+  const groups = H ? (H.groups || []).map((g) => `<details class="row" style="display:block">
       <summary class="flexr" style="justify-content:space-between;list-style:none;cursor:pointer">
         <span>${g.label} <span class="small muted">· ${g.items.length}</span></span>
         <span><b>${euro(g.worth)}</b> <b style="color:${col(g.gain)};margin-left:6px">${sgn(g.gain)}</b></span>
       </summary>
       <div class="small muted" style="text-align:right">put in ${euro(g.putIn)}${pctOf(g)}</div>
-      ${g.items.map(i => `<div class="flexr small" style="justify-content:space-between;margin-top:3px"><span>${i.asset}</span>
-        <span>${euro(i.worth)} <b style="color:${col(i.gain)};margin-left:6px">${sgn(i.gain)}</b></span></div>`).join('')}
-    </details>`).join('')
-    + (H.month && H.month.change !== null ? `<div class="small muted" style="text-align:right;margin-top:4px">this month, all holdings ${sgn(H.month.change)}${H.month.added!==null?` · added ${sgn(H.month.added)} · ${H.month.change-H.month.added>=0?'gain':'loss'} <b style="color:${col(H.month.change-H.month.added)}">${sgn(Math.round((H.month.change-H.month.added)*100)/100)}</b>`:''}</div>` : '')
-    + (H.trading ? `<div class="row flexr" style="justify-content:space-between"><span>📊 Trading <span class="small muted">Scalable + Tagesgeld</span></span>
-        <span><b>${euro(H.trading.balance)}</b> <b style="color:${col(H.trading.change)};margin-left:8px">${sgn(H.trading.change)}</b></span></div>` : '')
-    : inv
-  const striped = (h.everyday||[]).some(r => r.segs.some(s => s.notMine))
-  card.innerHTML = rows
-    + (striped ? `<div class="small muted" style="margin-bottom:8px">striped = not mine — in the account, not counted in your net worth</div>` : '')
-    + (groups ? `<div class="small muted" style="margin:6px 0 2px;text-transform:uppercase;letter-spacing:.05em;font-weight:700">Invested — by what it is for</div>${groups}` : '')
+      ${g.items.map((i) => `<div class="flexr small" style="justify-content:space-between;margin-top:3px"><span>${i.asset}</span>
+        <span>${euro(i.worth)} <b style="color:${col(i.gain)};margin-left:6px">${sgn(i.gain)}</b></span></div>`).join("")}
+    </details>`).join("") + (H.month && H.month.change !== null ? `<div class="small muted" style="text-align:right;margin-top:4px">this month, all holdings ${sgn(H.month.change)}${H.month.added !== null ? ` · added ${sgn(H.month.added)} · ${H.month.change - H.month.added >= 0 ? "gain" : "loss"} <b style="color:${col(H.month.change - H.month.added)}">${sgn(Math.round((H.month.change - H.month.added) * 100) / 100)}</b>` : ""}</div>` : "") + (H.trading ? `<div class="row flexr" style="justify-content:space-between"><span>📊 Trading <span class="small muted">Scalable + Tagesgeld</span></span>
+        <span><b>${euro(H.trading.balance)}</b> <b style="color:${col(H.trading.change)};margin-left:8px">${sgn(H.trading.change)}</b></span></div>` : "") : inv;
+  const striped = (h.everyday || []).some((r) => r.segs.some((s) => s.notMine));
+  card.innerHTML = rows + (striped ? `<div class="small muted" style="margin-bottom:8px">striped = not mine — in the account, not counted in your net worth</div>` : "") + (groups ? `<div class="small muted" style="margin:6px 0 2px;text-transform:uppercase;letter-spacing:.05em;font-weight:700">Invested — by what it is for</div>${groups}` : "");
 }
-
-// The week she just had — the same four figures the laptop leads with, in the same order and the
-// same language. Investing sits BESIDE spending, never inside it: a DCA buy is money she still
-// has in another shape, and showing it as spending was the thing she asked to have fixed.
-const WDAY = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']
-function renderWeek(w){
-  const head = $('week-head'), card = $('week')
-  if (!w){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  const dd = iso => `${iso.slice(8)}.${iso.slice(5,7)}`
-  const busiest = Math.max(1, ...(w.days||[]).map(d => Math.max(d.spent, d.invested)))
-  const bar = d => {
-    const sp = Math.round((d.spent/busiest)*100), iv = Math.round((d.invested/busiest)*100)
-    return `<span style="display:inline-flex;height:6px;width:100%;gap:2px;align-items:center">
-      ${d.spent>0?`<i style="height:6px;width:${sp}%;background:var(--rose);border-radius:99px"></i>`:''}
-      ${d.invested>0?`<i style="height:6px;width:${iv}%;background:var(--blue);border-radius:99px"></i>`:''}</span>`
+const WDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function renderWeek(w) {
+  const head = $("week-head"), card = $("week");
+  if (!w) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
   }
-  // a day whose refunds were bigger than its spending has spent < 0 — money back, not a quiet day
-  const right = d => d.spent!==0||d.invested>0
-    ? [d.spent>0?`<b style="color:var(--rose)">−${euro(d.spent)}</b>`:d.spent<0?`<span class="muted">+${euro(-d.spent)} refunded</span>`:'', d.invested>0?`<b style="color:var(--blue)">${euro(d.invested)} in</b>`:''].filter(Boolean).join(' · ')
-    : (d.earned>0 ? `<span class="muted">+${euro(d.earned)}</span>` : '<span class="muted">quiet</span>')
-
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  const dd = (iso) => `${iso.slice(8)}.${iso.slice(5, 7)}`;
+  const busiest = Math.max(1, ...(w.days || []).map((d) => Math.max(d.spent, d.invested)));
+  const bar = (d) => {
+    const sp = Math.round(d.spent / busiest * 100), iv = Math.round(d.invested / busiest * 100);
+    return `<span style="display:inline-flex;height:6px;width:100%;gap:2px;align-items:center">
+      ${d.spent > 0 ? `<i style="height:6px;width:${sp}%;background:var(--rose);border-radius:99px"></i>` : ""}
+      ${d.invested > 0 ? `<i style="height:6px;width:${iv}%;background:var(--blue);border-radius:99px"></i>` : ""}</span>`;
+  };
+  const right = (d) => d.spent !== 0 || d.invested > 0 ? [d.spent > 0 ? `<b style="color:var(--rose)">−${euro(d.spent)}</b>` : d.spent < 0 ? `<span class="muted">+${euro(-d.spent)} refunded</span>` : "", d.invested > 0 ? `<b style="color:var(--blue)">${euro(d.invested)} in</b>` : ""].filter(Boolean).join(" · ") : d.earned > 0 ? `<span class="muted">+${euro(d.earned)}</span>` : '<span class="muted">quiet</span>';
   card.innerHTML = `<div class="small muted" style="margin-bottom:8px">${dd(w.from)} → ${dd(w.to)}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div><div style="font-size:19px;font-weight:800;color:var(--green)">${euro(w.earned)}</div><div class="small muted">came in</div></div>
-      <div><div style="font-size:19px;font-weight:800;color:${w.spent<0?'var(--green)':'var(--rose)'}">${spentEuro(w.spent)}</div><div class="small muted">spent — gone</div></div>
+      <div><div style="font-size:19px;font-weight:800;color:${w.spent < 0 ? "var(--green)" : "var(--rose)"}">${spentEuro(w.spent)}</div><div class="small muted">spent — gone</div></div>
       <div><div style="font-size:19px;font-weight:800;color:var(--blue)">${euro(w.invested)}</div><div class="small muted">invested — still yours</div></div>
-      <div><div style="font-size:19px;font-weight:800;color:${w.kept<0?'var(--rose)':'var(--navy)'}">${euro(w.kept)}</div><div class="small muted">kept${w.keptNote?` · ${w.keptNote}`:''}</div></div>
+      <div><div style="font-size:19px;font-weight:800;color:${w.kept < 0 ? "var(--rose)" : "var(--navy)"}">${euro(w.kept)}</div><div class="small muted">kept${w.keptNote ? ` · ${w.keptNote}` : ""}</div></div>
     </div>
     <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">
-      ${(w.days||[]).map(d => `<div class="flexr" style="gap:8px;padding:2px 0">
+      ${(w.days || []).map((d) => `<div class="flexr" style="gap:8px;padding:2px 0">
         <span class="small" style="width:46px;flex:none">${WDAY[d.weekday]} ${d.date.slice(8)}</span>
         <span style="flex:1">${bar(d)}</span>
-        <span class="small" style="width:112px;flex:none;text-align:right">${right(d)}</span></div>`).join('')}
+        <span class="small" style="width:112px;flex:none;text-align:right">${right(d)}</span></div>`).join("")}
     </div>
-    ${(w.byCategory||[]).length===0 ? '' : `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">
+    ${(w.byCategory || []).length === 0 ? "" : `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">
       <div class="small muted" style="margin-bottom:5px">What you spent it on</div>
-      ${w.byCategory.map(c => `<span class="chip-static">${EMOJI[c.key]||''} ${c.key} <b>${spentEuro(c.amount)}</b></span>`).join(' ')}
-    </div>`}`
+      ${w.byCategory.map((c) => `<span class="chip-static">${EMOJI[c.key] || ""} ${c.key} <b>${spentEuro(c.amount)}</b></span>`).join(" ")}
+    </div>`}`;
 }
-
-// What is already committed. Set up on the laptop; the phone only reads it.
-function renderPlan(p){
-  const head = $('plan-head'), card = $('plan')
-  const bills = (p && p.bills) || []
-  if (!bills.length){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  const dd = iso => `${iso.slice(8)}.${iso.slice(5,7)}`
-  const days = n => `${n} day${n===1?'':'s'}`
-  const when = b => b.state==='paid' ? `<span style="color:var(--green)">✓ paid${b.lastPaid?` ${dd(b.lastPaid)}`:''}</span> · next ${dd(b.nextDue)}`
-    : b.state==='late' ? `<span style="color:var(--rose);font-weight:700">${days(-b.inDays)} late</span>`
-    : (b.inDays===0 ? 'today' : b.inDays===1 ? 'tomorrow' : `in ${days(b.inDays)}`) + (b.state==='later' && b.lastPaid ? ` · last paid ${dd(b.lastPaid)}` : '')
-  const button = b => {
-    const key = `${b.id}|${b.dueOn}`
-    if (billsSent().includes(key)) return `<div class="small" style="color:var(--green);margin-top:4px">✓ sent, the laptop logs it soon</div>`
-    if (b.state!=='due' && b.state!=='late') return ''
-    if (b.accountId===null) return `<div class="small muted" style="margin-top:4px">Choose its account on the laptop to pay it here.</div>`
-    return `<button class="chip" style="margin-top:6px;background:var(--navy);border-color:var(--navy);color:#fff" onclick="payBill(${b.id})">${billArmed===key ? `Log ${euro(b.left)} from ${b.accountName}?` : '✓ I paid it'}</button>`
+function renderPlan(p) {
+  const head = $("plan-head"), card = $("plan");
+  const bills = p && p.bills || [];
+  if (!bills.length) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
   }
-  card.innerHTML = `${bills.map(b => `<div style="padding:7px 2px;border-bottom:1px solid var(--line)">
-      <div class="flexr" style="justify-content:space-between"><span><b>${b.name}</b> <span class="small muted">${dd(b.dueOn)}${b.accountName?` · ${b.accountName}`:''}</span></span>
-      <b style="color:${b.state==='paid'?'var(--muted)':'var(--rose)'};white-space:nowrap">${euro(b.state==='paid'?b.amount:b.left)}</b></div>
-      <div class="small muted">${when(b)}${b.state!=='paid' && b.left<b.amount?` · of ${euro(b.amount)}`:''}</div>${button(b)}</div>`).join('')}
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  const dd = (iso) => `${iso.slice(8)}.${iso.slice(5, 7)}`;
+  const days = (n) => `${n} day${n === 1 ? "" : "s"}`;
+  const when = (b) => b.state === "paid" ? `<span style="color:var(--green)">✓ paid${b.lastPaid ? ` ${dd(b.lastPaid)}` : ""}</span> · next ${dd(b.nextDue)}` : b.state === "late" ? `<span style="color:var(--rose);font-weight:700">${days(-b.inDays)} late</span>` : (b.inDays === 0 ? "today" : b.inDays === 1 ? "tomorrow" : `in ${days(b.inDays)}`) + (b.state === "later" && b.lastPaid ? ` · last paid ${dd(b.lastPaid)}` : "");
+  const button = (b) => {
+    const key = `${b.id}|${b.dueOn}`;
+    if (billsSent().includes(key)) return `<div class="small" style="color:var(--green);margin-top:4px">✓ sent, the laptop logs it soon</div>`;
+    if (b.state !== "due" && b.state !== "late") return "";
+    if (b.accountId === null) return `<div class="small muted" style="margin-top:4px">Choose its account on the laptop to pay it here.</div>`;
+    return `<button class="chip" style="margin-top:6px;background:var(--navy);border-color:var(--navy);color:#fff" onclick="payBill(${b.id})">${billArmed === key ? `Log ${euro(b.left)} from ${b.accountName}?` : "✓ I paid it"}</button>`;
+  };
+  card.innerHTML = `${bills.map((b) => `<div style="padding:7px 2px;border-bottom:1px solid var(--line)">
+      <div class="flexr" style="justify-content:space-between"><span><b>${b.name}</b> <span class="small muted">${dd(b.dueOn)}${b.accountName ? ` · ${b.accountName}` : ""}</span></span>
+      <b style="color:${b.state === "paid" ? "var(--muted)" : "var(--rose)"};white-space:nowrap">${euro(b.state === "paid" ? b.amount : b.left)}</b></div>
+      <div class="small muted">${when(b)}${b.state !== "paid" && b.left < b.amount ? ` · of ${euro(b.amount)}` : ""}</div>${button(b)}</div>`).join("")}
     <details style="margin-top:8px"><summary class="small" style="cursor:pointer;color:var(--blue);font-weight:600">What is spare after these</summary>
       <div class="row"><span class="small">Everyday cash</span><b>${euro(p.everydayCash)}</b></div>
-      ${p.notMine>0?`<div class="row"><span class="small muted">− only holding</span><span class="muted">${euro(p.notMine)}</span></div>`:''}
-      ${p.promised>0?`<div class="row"><span class="small muted">− promised to pots</span><span class="muted">${euro(p.promised)}</span></div>`:''}
+      ${p.notMine > 0 ? `<div class="row"><span class="small muted">− only holding</span><span class="muted">${euro(p.notMine)}</span></div>` : ""}
+      ${p.promised > 0 ? `<div class="row"><span class="small muted">− promised to pots</span><span class="muted">${euro(p.promised)}</span></div>` : ""}
       <div class="row"><span class="small muted">− still to pay in ${p.days} days</span><span class="muted">${euro(p.total)}</span></div>
-      <div class="row"><b>${p.short?'Short by':'Spare'}</b><b style="color:${p.short?'var(--rose)':'var(--green)'}">${euro(Math.abs(p.spare))}</b></div>
+      <div class="row"><b>${p.short ? "Short by" : "Spare"}</b><b style="color:${p.short ? "var(--rose)" : "var(--green)"}">${euro(Math.abs(p.spare))}</b></div>
     </details>
-    <div class="small muted" style="margin-top:6px">Set these up on the laptop.</div>`
+    <div class="small muted" style="margin-top:6px">Set these up on the laptop.</div>`;
 }
-// "I paid it": goes through the same queue as anything she logs here. Two taps: a mistake is €1,000
-// in her log, and the phone has no undo. The laptop reads it as paid from the entry itself.
-let billArmed = null
-const billsSent = () => { try { return JSON.parse(localStorage.getItem('billsSent')||'[]') } catch { return [] } }
+let billArmed = null;
+const billsSent = () => {
+  try {
+    return JSON.parse(localStorage.getItem("billsSent") || "[]");
+  } catch {
+    return [];
+  }
+};
 window.payBill = (id) => {
-  const p = snapshot?.plan, b = ((p && p.bills) || []).find(x => x.id===id)
-  if (!b) return
-  const key = `${b.id}|${b.dueOn}`
-  if (billArmed!==key){ billArmed = key; renderPlan(p); return }
-  billArmed = null
-  enqueue({ kind:'txAdd', payload:{ date:localDate(), type:b.type, direction:'OUT', amount:b.left, accountId:b.accountId, categoryOrAsset:null,
-    note: b.name.toLowerCase()===b.type.toLowerCase() ? null : b.name, toAccountId:null, gain:null, forWhom:whoFor(b.type), soldAll:false } })
-  try { localStorage.setItem('billsSent', JSON.stringify([...billsSent(), key].slice(-24))) } catch {}
-  renderPlan(p)
-}
-
-// Saving pots — read-only here. A pot is a label on money she already has, so nothing on this
-// screen moves a euro; it answers "how close am I, and which account is it sitting in".
-function renderPots(pots){
-  const head = $('pots-head'), card = $('pots')
-  if (!pots.length){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  card.innerHTML = pots.map(p => {
-    const where = (p.where||[]).map(w => `${w.name} ${euro(w.amount)}`).join(' · ')
-    const done = p.pct >= 1
-    // a pot she is only minding is not a goal — no progress to celebrate, and it is
-    // already taken out of her net worth, so say that instead of "to go"
+  const p = snapshot?.plan, b = (p && p.bills || []).find((x) => x.id === id);
+  if (!b) return;
+  const key = `${b.id}|${b.dueOn}`;
+  if (billArmed !== key) {
+    billArmed = key;
+    renderPlan(p);
+    return;
+  }
+  billArmed = null;
+  enqueue({ kind: "txAdd", payload: {
+    date: localDate(),
+    type: b.type,
+    direction: "OUT",
+    amount: b.left,
+    accountId: b.accountId,
+    categoryOrAsset: null,
+    note: b.name.toLowerCase() === b.type.toLowerCase() ? null : b.name,
+    toAccountId: null,
+    gain: null,
+    forWhom: whoFor(b.type),
+    soldAll: false
+  } });
+  try {
+    localStorage.setItem("billsSent", JSON.stringify([...billsSent(), key].slice(-24)));
+  } catch {
+  }
+  renderPlan(p);
+};
+function renderPots(pots) {
+  const head = $("pots-head"), card = $("pots");
+  if (!pots.length) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
+  }
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  card.innerHTML = pots.map((p) => {
+    const where = (p.where || []).map((w) => `${w.name} ${euro(w.amount)}`).join(" · ");
+    const done = p.pct >= 1;
     if (p.heldForOther) return `<div style="margin-bottom:11px">
       <div class="flexr" style="justify-content:space-between">
-        <b>${p.emoji||''} ${p.name}</b>
+        <b>${p.emoji || ""} ${p.name}</b>
         <span class="small"><b>${euro(p.saved)}</b></span>
       </div>
-      <div class="small muted" style="margin-top:3px">🔒 not mine · ${where || 'nothing recorded'} — kept out of your net worth</div>
-    </div>`
+      <div class="small muted" style="margin-top:3px">🔒 not mine · ${where || "nothing recorded"} — kept out of your net worth</div>
+    </div>`;
     return `<div style="margin-bottom:11px">
       <div class="flexr" style="justify-content:space-between">
-        <b>${p.emoji||''} ${p.name}</b>
-        <span class="small"><b>${euro(p.saved)}</b> <span class="muted">of ${euro(p.target,0)}</span></span>
+        <b>${p.emoji || ""} ${p.name}</b>
+        <span class="small"><b>${euro(p.saved)}</b> <span class="muted">of ${euro(p.target, 0)}</span></span>
       </div>
-      <div class="bar"><i style="width:${Math.round(Math.min(1,p.pct)*100)}%;background:${done?'var(--green)':'var(--navy)'}"></i></div>
-      <div class="small muted" style="margin-top:3px">${where || 'nothing set aside yet'}${p.left>0?` · ${euro(p.left)} to go`:' · done 🎉'}</div>
-    </div>`
-  }).join('') + `<div class="small muted">Recorded on the laptop each Sunday.</div>`
+      <div class="bar"><i style="width:${Math.round(Math.min(1, p.pct) * 100)}%;background:${done ? "var(--green)" : "var(--navy)"}"></i></div>
+      <div class="small muted" style="margin-top:3px">${where || "nothing set aside yet"}${p.left > 0 ? ` · ${euro(p.left)} to go` : " · done 🎉"}</div>
+    </div>`;
+  }).join("") + `<div class="small muted">Recorded on the laptop each Sunday.</div>`;
 }
-
-// ── 2.0: what she owes, under her net worth — the laptop's Have line ──
-// ── 2.0: her goals in her order — the laptop's Plan card, read-only ──
-// Each row says where its money sits too, so there is no second "Saving for" list saying it again.
-function renderGoals(gp, pots){
-  const head = $('pots-head'), card = $('pots')
-  const mindings = pots.filter(p => p.heldForOther)
-  if (!gp.goals.length && !mindings.length){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  const day = (d) => `${d.slice(8,10)}.${d.slice(5,7)}.${d.slice(0,4)}`
-  const mon = (d) => new Date(`${d.slice(0,7)}-15`).toLocaleString('en-GB', { month: 'short', year: 'numeric' })
-  const status = (g) => g.kind === 'reached' ? '<b class="green">reached ✓</b>'
-    : g.status === 'done' ? '<b class="green">done ✓</b>'
-    : g.status === 'on time' ? `<b class="green">on time ✓ · ${g.ready ? mon(g.ready) : ''}</b>`
-    : g.status === 'no date' ? `<span class="muted">${g.ready ? 'around ' + mon(g.ready) : ''}</span>`
-    : `<b class="amber">${g.monthsLate >= 120 ? 'not in 10 years' : `~${g.monthsLate} mo late · ${g.ready ? mon(g.ready) : ''}`}</b>`
-  const head2 = `<div class="small" style="margin-bottom:10px;line-height:1.45">In this order, every date takes about <b>${euro(gp.needed,0)}/month</b>.
-    You keep <b>${euro(gp.monthly,0)}</b> <span class="muted">(${gp.basis})</span>
-    ${gp.gap >= 0 ? `<b class="green">— enough ✓</b>` : `<b class="amber">— ${euro(-gp.gap,0)}/month short</b>`}</div>`
+function renderGoals(gp, pots) {
+  const head = $("pots-head"), card = $("pots");
+  const mindings = pots.filter((p) => p.heldForOther);
+  if (!gp.goals.length && !mindings.length) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
+  }
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  const day = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+  const mon = (d) => (new Date(`${d.slice(0, 7)}-15`)).toLocaleString("en-GB", { month: "short", year: "numeric" });
+  const status = (g) => g.kind === "reached" ? '<b class="green">reached ✓</b>' : g.status === "done" ? '<b class="green">done ✓</b>' : g.status === "on time" ? `<b class="green">on time ✓ · ${g.ready ? mon(g.ready) : ""}</b>` : g.status === "no date" ? `<span class="muted">${g.ready ? "around " + mon(g.ready) : ""}</span>` : `<b class="amber">${g.monthsLate >= 120 ? "not in 10 years" : `~${g.monthsLate} mo late · ${g.ready ? mon(g.ready) : ""}`}</b>`;
+  const head2 = `<div class="small" style="margin-bottom:10px;line-height:1.45">In this order, every date takes about <b>${euro(gp.needed, 0)}/month</b>.
+    You keep <b>${euro(gp.monthly, 0)}</b> <span class="muted">(${gp.basis})</span>
+    ${gp.gap >= 0 ? `<b class="green">— enough ✓</b>` : `<b class="amber">— ${euro(-gp.gap, 0)}/month short</b>`}</div>`;
   const rows = gp.goals.map((g, i) => {
-    const pct = g.target > 0 ? Math.min(1, g.have / g.target) : 1
-    const tone = g.status === 'late' ? 'var(--amber)' : (g.status === 'done' || g.status === 'on time' || g.kind === 'reached') ? 'var(--green)' : 'var(--navy)'
-    const where = (g.where || []).map(w => w.replace(/ (\d+\.\d\d)$/, (m, a) => ' ' + euro(Number(a)))).join(' · ')
+    const pct = g.target > 0 ? Math.min(1, g.have / g.target) : 1;
+    const tone = g.status === "late" ? "var(--amber)" : g.status === "done" || g.status === "on time" || g.kind === "reached" ? "var(--green)" : "var(--navy)";
+    const where = (g.where || []).map((w) => w.replace(/ (\d+\.\d\d)$/, (m, a) => " " + euro(Number(a)))).join(" · ");
     return `<div style="margin-bottom:11px">
       <div class="flexr" style="justify-content:space-between;gap:8px">
-        <b>${i + 1}. ${g.emoji||''} ${g.name}</b>
-        <span class="small" style="white-space:nowrap"><b>${euro(g.have,0)}</b> <span class="muted">of ${euro(g.target,0)}</span></span>
+        <b>${i + 1}. ${g.emoji || ""} ${g.name}</b>
+        <span class="small" style="white-space:nowrap"><b>${euro(g.have, 0)}</b> <span class="muted">of ${euro(g.target, 0)}</span></span>
       </div>
-      <div class="bar"><i style="width:${Math.round(pct*100)}%;background:${tone}"></i></div>
+      <div class="bar"><i style="width:${Math.round(pct * 100)}%;background:${tone}"></i></div>
       <div class="small muted flexr" style="justify-content:space-between;gap:8px;margin-top:3px;flex-wrap:wrap">
-        <span>${g.left > 0.005 ? euro(g.left,0) + ' to go' : 'reached'}${g.by ? ' · by ' + day(g.by) : ''}${where ? ' · ' + where : ''}</span>
+        <span>${g.left > 5e-3 ? euro(g.left, 0) + " to go" : "reached"}${g.by ? " · by " + day(g.by) : ""}${where ? " · " + where : ""}</span>
         <span>${status(g)}</span>
       </div>
-    </div>`
-  }).join('')
-  const mind = mindings.map(p => `<div class="small muted" style="margin-top:4px">🔒 ${p.emoji||''} ${p.name} ${euro(p.saved)} — not mine, kept out of your net worth</div>`).join('')
-  card.innerHTML = head2 + rows + mind + `<div class="small muted" style="margin-top:6px">Order, reached, used or skipped — change them on the laptop (Plan).</div>`
+    </div>`;
+  }).join("");
+  const mind = mindings.map((p) => `<div class="small muted" style="margin-top:4px">🔒 ${p.emoji || ""} ${p.name} ${euro(p.saved)} — not mine, kept out of your net worth</div>`).join("");
+  card.innerHTML = head2 + rows + mind + `<div class="small muted" style="margin-top:6px">Order, reached, used or skipped — change them on the laptop (Plan).</div>`;
 }
-
-// ── 2.0: her net worth week by week, account by account — Grow → Net worth, phone-sized ──
-// The laptop's Grow → Net worth, phone-sized: net worth as one line (tap a week), then what the
-// picked week is made of — five groups in the same colours, what is still to pay back, and the total.
-// her groups (27.11.2026): everyday = Cash + TR Cash; the emergency fund is savings; every other pot is a money pot
 const WEEK_GROUPS = [
-  { key: 'cash', label: 'Everyday cash', color: '#2a78d6', from: ['Cash', 'TR Cash'] },
-  // any other account of hers (the trip money held abroad) is savings too — see the fallback below
-  { key: 'savings', label: 'Savings', color: '#eb6834', from: ['Emergency Fund', 'Tagesgeld', 'Revolut'] },
-  { key: 'pots', label: 'Money pots', color: '#7b5ce0', from: ['Pots'] },
-  { key: 'joint', label: 'Joint', color: '#e87ba4', from: ['Joint'] },
-  // what moves with the markets — left out of "without investments" (30.11.2026)
-  { key: 'invested', label: 'Invested', color: '#1baf7a', from: ['Invested'], market: true },
-  { key: 'trading', label: 'Trading (Scalable)', color: '#eda100', from: ['Trading'], market: true }
-]
-const moneyOf = (w, p) => r2(w.total - WEEK_GROUPS.filter(g => g.market).reduce((s, g) => s + p[g.key], 0))
-let weeksData = null, weekPicked = null
-window.pickWeek = (i) => { weekPicked = i; renderWeeks(weeksData) }
-function renderWeeks(weeks){
-  const head = $('weeks-head'), card = $('weeks')
-  if (!weeks || weeks.length < 2){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  weeksData = weeks
-  const r2 = (n) => Math.round(n * 100) / 100
-  const day = (w) => w.now ? 'now' : w.date.slice(8) + '.' + w.date.slice(5, 7)
-  const signed = (v) => Math.abs(v) < 0.005 ? '±0' : (v > 0 ? '+' : '−') + euro(Math.abs(v))
-  const tone = (v) => Math.abs(v) < 0.005 ? 'muted' : v > 0 ? 'green' : 'rose'
-  const parts = (w) => {
-    const p = Object.fromEntries(WEEK_GROUPS.map(g => [g.key, 0]))
-    for (const b of w.bands) { const g = WEEK_GROUPS.find(g => g.from.includes(b.name)) || WEEK_GROUPS.find(g => g.key === 'savings'); p[g.key] = r2(p[g.key] + b.value) }
-    return p
+  { key: "cash", label: "Everyday cash", color: "#2a78d6", from: ["Cash", "TR Cash"] },
+  { key: "savings", label: "Savings", color: "#eb6834", from: ["Emergency Fund", "Tagesgeld", "Revolut"] },
+  { key: "pots", label: "Money pots", color: "#7b5ce0", from: ["Pots"] },
+  { key: "joint", label: "Joint", color: "#e87ba4", from: ["Joint"] },
+  { key: "invested", label: "Invested", color: "#1baf7a", from: ["Invested"], market: true },
+  { key: "trading", label: "Trading (Scalable)", color: "#eda100", from: ["Trading"], market: true }
+];
+const moneyOf = (w, p) => r2(w.total - WEEK_GROUPS.filter((g) => g.market).reduce((s, g) => s + p[g.key], 0));
+let weeksData = null, weekPicked = null;
+window.pickWeek = (i) => {
+  weekPicked = i;
+  renderWeeks(weeksData);
+};
+function renderWeeks(weeks) {
+  const head = $("weeks-head"), card = $("weeks");
+  if (!weeks || weeks.length < 2) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
   }
-  const last = weeks.length - 1, sel = weekPicked === null || weekPicked > last ? last : weekPicked
-  const first = weeks[0], now = weeks[last]
-
-  // ── the line ──
-  const W = 340, H = 170, L = 34, R = 10, T = 16, B = 22
-  const vals = weeks.map(w => w.total)
-  const nice = (v) => { const m = 10 ** Math.floor(Math.log10(Math.max(1, v))); for (const k of [1, 2, 2.5, 5, 10]) if (v <= k * m) return k * m; return 10 * m }
-  const step = nice((Math.max(...vals) - Math.min(0, ...vals)) / 3)
-  const lo = Math.min(0, Math.floor(Math.min(...vals) / step) * step), hi = Math.ceil(Math.max(...vals) / step) * step
-  const x = (i) => L + i / last * (W - L - R)
-  const y = (v) => T + (hi - v) / ((hi - lo) || 1) * (H - T - B)
-  const k = (v) => { const a = Math.abs(v); return (v < 0 ? '−' : '') + '€' + (a >= 1000 ? (a / 1000).toFixed(a % 1000 ? 1 : 0) + 'k' : Math.round(a)) }
-  let svg = ''
-  for (let t = lo; t <= hi + 0.5; t += step) svg += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="#dfe8f1" stroke-width="1"/><text x="${L - 4}" y="${y(t) + 3}" text-anchor="end" font-size="8.5" fill="#7a8797">${k(t)}</text>`
-  const path = weeks.map((w, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(w.total).toFixed(1)}`).join('')
-  svg += `<path d="${path}L${x(last)},${y(lo)}L${x(0)},${y(lo)}Z" fill="#1c2a3a" opacity="0.07"/>`
-  svg += `<path d="${path}" fill="none" stroke="#1c2a3a" stroke-width="2" stroke-linejoin="round"/>`
-  const every = Math.ceil(weeks.length / 5)
-  weeks.forEach((w, i) => {
-    svg += `<circle cx="${x(i)}" cy="${y(w.total)}" r="${i === sel ? 4.5 : 3}" fill="${i === sel ? '#1c2a3a' : '#fff'}" stroke="#1c2a3a" stroke-width="1.6"/>`
-    if (i % every === 0 || i === last) svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === last ? 'end' : 'middle'}" font-size="8.5" fill="#7a8797" font-weight="${i === last ? 700 : 400}">${day(w)}</text>`
-  })
-  svg += `<text x="${x(0)}" y="${y(first.total) - 8}" font-size="9.5" font-weight="700" fill="#1c2a3a">${k(first.total)}</text>`
-  svg += `<text x="${x(last)}" y="${y(now.total) - 8}" text-anchor="end" font-size="9.5" font-weight="700" fill="#1c2a3a">${k(now.total)}</text>`
-  // a tap target per week, wider than its dot
-  const cw = (W - L - R) / last
-  weeks.forEach((w, i) => { svg += `<rect x="${x(i) - cw / 2}" y="${T}" width="${cw}" height="${H - T - B}" fill="transparent" onclick="pickWeek(${i})"/>` })
-
-  // ── what the picked week is made of ──
-  const w = weeks[sel], prev = sel > 0 ? weeks[sel - 1] : null
-  const p = parts(w), pp = prev ? parts(prev) : null
-  const shown = WEEK_GROUPS.filter(g => Math.abs(p[g.key]) > 0.005)
-  const gross = shown.reduce((s, g) => s + Math.max(0, p[g.key]), 0) || 1
-  const bar = shown.map(g => `<span style="width:${Math.max(0, p[g.key]) / gross * 100}%;background:${g.color}"></span>`).join('')
-  const row = (label, v, d) => `<div class="flexr" style="justify-content:space-between;padding:4px 0;border-top:1px solid #eef2f6">${label}<span style="white-space:nowrap">${v}${d}</span></div>`
-  const ch = (d) => d === null ? '' : ` <span class="small ${tone(d)}" style="display:inline-block;min-width:76px;text-align:right">${signed(d)}</span>`
-  const money = moneyOf(w, p), pmoney = prev ? moneyOf(prev, pp) : null
-  let rows = ''
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  weeksData = weeks;
+  const r22 = (n) => Math.round(n * 100) / 100;
+  const day = (w2) => w2.now ? "now" : w2.date.slice(8) + "." + w2.date.slice(5, 7);
+  const signed = (v) => Math.abs(v) < 5e-3 ? "±0" : (v > 0 ? "+" : "−") + euro(Math.abs(v));
+  const tone = (v) => Math.abs(v) < 5e-3 ? "muted" : v > 0 ? "green" : "rose";
+  const parts = (w2) => {
+    const p2 = Object.fromEntries(WEEK_GROUPS.map((g) => [g.key, 0]));
+    for (const b of w2.bands) {
+      const g = WEEK_GROUPS.find((g2) => g2.from.includes(b.name)) || WEEK_GROUPS.find((g2) => g2.key === "savings");
+      p2[g.key] = r22(p2[g.key] + b.value);
+    }
+    return p2;
+  };
+  const last = weeks.length - 1, sel = weekPicked === null || weekPicked > last ? last : weekPicked;
+  const first = weeks[0], now = weeks[last];
+  const W = 340, H = 170, L = 34, R = 10, T = 16, B = 22;
+  const vals = weeks.map((w2) => w2.total);
+  const nice = (v) => {
+    const m = 10 ** Math.floor(Math.log10(Math.max(1, v)));
+    for (const k2 of [1, 2, 2.5, 5, 10]) if (v <= k2 * m) return k2 * m;
+    return 10 * m;
+  };
+  const step = nice((Math.max(...vals) - Math.min(0, ...vals)) / 3);
+  const lo = Math.min(0, Math.floor(Math.min(...vals) / step) * step), hi = Math.ceil(Math.max(...vals) / step) * step;
+  const x = (i) => L + i / last * (W - L - R);
+  const y = (v) => T + (hi - v) / (hi - lo || 1) * (H - T - B);
+  const k = (v) => {
+    const a = Math.abs(v);
+    return (v < 0 ? "−" : "") + "€" + (a >= 1e3 ? (a / 1e3).toFixed(a % 1e3 ? 1 : 0) + "k" : Math.round(a));
+  };
+  let svg = "";
+  for (let t = lo; t <= hi + 0.5; t += step) svg += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="#dfe8f1" stroke-width="1"/><text x="${L - 4}" y="${y(t) + 3}" text-anchor="end" font-size="8.5" fill="#7a8797">${k(t)}</text>`;
+  const path = weeks.map((w2, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(w2.total).toFixed(1)}`).join("");
+  svg += `<path d="${path}L${x(last)},${y(lo)}L${x(0)},${y(lo)}Z" fill="#1c2a3a" opacity="0.07"/>`;
+  svg += `<path d="${path}" fill="none" stroke="#1c2a3a" stroke-width="2" stroke-linejoin="round"/>`;
+  const every = Math.ceil(weeks.length / 5);
+  weeks.forEach((w2, i) => {
+    svg += `<circle cx="${x(i)}" cy="${y(w2.total)}" r="${i === sel ? 4.5 : 3}" fill="${i === sel ? "#1c2a3a" : "#fff"}" stroke="#1c2a3a" stroke-width="1.6"/>`;
+    if (i % every === 0 || i === last) svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === last ? "end" : "middle"}" font-size="8.5" fill="#7a8797" font-weight="${i === last ? 700 : 400}">${day(w2)}</text>`;
+  });
+  svg += `<text x="${x(0)}" y="${y(first.total) - 8}" font-size="9.5" font-weight="700" fill="#1c2a3a">${k(first.total)}</text>`;
+  svg += `<text x="${x(last)}" y="${y(now.total) - 8}" text-anchor="end" font-size="9.5" font-weight="700" fill="#1c2a3a">${k(now.total)}</text>`;
+  const cw = (W - L - R) / last;
+  weeks.forEach((w2, i) => {
+    svg += `<rect x="${x(i) - cw / 2}" y="${T}" width="${cw}" height="${H - T - B}" fill="transparent" onclick="pickWeek(${i})"/>`;
+  });
+  const w = weeks[sel], prev = sel > 0 ? weeks[sel - 1] : null;
+  const p = parts(w), pp = prev ? parts(prev) : null;
+  const shown = WEEK_GROUPS.filter((g) => Math.abs(p[g.key]) > 5e-3);
+  const gross = shown.reduce((s, g) => s + Math.max(0, p[g.key]), 0) || 1;
+  const bar = shown.map((g) => `<span style="width:${Math.max(0, p[g.key]) / gross * 100}%;background:${g.color}"></span>`).join("");
+  const row = (label, v, d) => `<div class="flexr" style="justify-content:space-between;padding:4px 0;border-top:1px solid #eef2f6">${label}<span style="white-space:nowrap">${v}${d}</span></div>`;
+  const ch = (d) => d === null ? "" : ` <span class="small ${tone(d)}" style="display:inline-block;min-width:76px;text-align:right">${signed(d)}</span>`;
+  const money = moneyOf(w, p), pmoney = prev ? moneyOf(prev, pp) : null;
+  let rows = "";
   shown.forEach((g, gi) => {
-    // her money's subtotal, right before the first market group
-    if (g.market && !shown.slice(0, gi).some(x => x.market)) rows += row('<b style="color:#2a78d6">= without investments</b>', `<b style="color:#2a78d6">${euro(money)}</b>`, ch(prev ? r2(money - pmoney) : null))
-    rows += row(`<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${g.color};margin-right:6px"></i>${g.label}</span>`, euro(p[g.key]), ch(pp ? r2(p[g.key] - pp[g.key]) : null))
-  })
-  rows += row('<b>= net worth</b>', `<b>${euro(w.total)}</b>`, ch(prev ? r2(w.total - prev.total) : null))
-
-  const since = r2(now.total - first.total), lastWeek = r2(now.total - weeks[last - 1].total)
+    if (g.market && !shown.slice(0, gi).some((x2) => x2.market)) rows += row('<b style="color:#2a78d6">= without investments</b>', `<b style="color:#2a78d6">${euro(money)}</b>`, ch(prev ? r22(money - pmoney) : null));
+    rows += row(`<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${g.color};margin-right:6px"></i>${g.label}</span>`, euro(p[g.key]), ch(pp ? r22(p[g.key] - pp[g.key]) : null));
+  });
+  rows += row("<b>= net worth</b>", `<b>${euro(w.total)}</b>`, ch(prev ? r22(w.total - prev.total) : null));
+  const since = r22(now.total - first.total), lastWeek = r22(now.total - weeks[last - 1].total);
   card.innerHTML = `<div class="small muted">net worth now</div>
     <div class="flexr" style="justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:4px">
       <b style="font-size:24px">${euro(now.total)}</b>
       <span class="small" style="text-align:right"><b class="${tone(lastWeek)}">${signed(lastWeek)}</b> <span class="muted">since ${day(weeks[last - 1])}</span><br>
       <b class="${tone(since)}">${signed(since)}</b> <span class="muted">since ${day(first)} · ${weeks.length} weeks</span></span>
     </div>
-    ${(() => { const pn = parts(now), pl = parts(weeks[last - 1]), pf = parts(first); const m = moneyOf(now, pn), ml = r2(m - moneyOf(weeks[last - 1], pl)), mf = r2(m - moneyOf(first, pf))
-      return `<div class="flexr" style="justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid #eef2f6">
+    ${(() => {
+    const pn = parts(now), pl = parts(weeks[last - 1]), pf = parts(first);
+    const m = moneyOf(now, pn), ml = r22(m - moneyOf(weeks[last - 1], pl)), mf = r22(m - moneyOf(first, pf));
+    return `<div class="flexr" style="justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid #eef2f6">
       <span><span class="small muted">without investments</span><br><b style="font-size:18px;color:#2a78d6">${euro(m)}</b></span>
       <span class="small" style="text-align:right"><b class="${tone(ml)}">${signed(ml)}</b> <span class="muted">since ${day(weeks[last - 1])}</span><br>
-      <b class="${tone(mf)}">${signed(mf)}</b> <span class="muted">since ${day(first)}</span></span></div>` })()}
+      <b class="${tone(mf)}">${signed(mf)}</b> <span class="muted">since ${day(first)}</span></span></div>`;
+  })()}
     <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;margin-top:6px">${svg}</svg>
     <div class="small muted" style="text-align:center">tap a week to look inside it</div>
-    <div class="flexr" style="justify-content:space-between;margin-top:10px"><b>What it is made of · ${day(w)}</b>${sel !== last ? `<span class="small" style="color:#2a78d6;cursor:pointer" onclick="pickWeek(null)">back to now</span>` : ''}</div>
+    <div class="flexr" style="justify-content:space-between;margin-top:10px"><b>What it is made of · ${day(w)}</b>${sel !== last ? `<span class="small" style="color:#2a78d6;cursor:pointer" onclick="pickWeek(null)">back to now</span>` : ""}</div>
     <div style="display:flex;gap:2px;height:12px;border-radius:999px;overflow:hidden;margin:6px 0 4px">${bar}</div>
-    ${prev ? `<div class="small muted" style="text-align:right">since ${day(prev)}</div>` : ''}
+    ${prev ? `<div class="small muted" style="text-align:right">since ${day(prev)}</div>` : ""}
     ${rows}
-    <div class="small muted" style="margin-top:6px">Net worth is only your own money. Joint counts as yours.</div>`
+    <div class="small muted" style="margin-top:6px">Net worth is only your own money. Joint counts as yours.</div>`;
 }
-
-// The laptop's Spend → Who it was for: the month split for her / both / him, her own part and
-// what supporting him cost (his + half of both). Tagging older entries in bulk stays on the laptop.
-// The laptop's Spend → Trips: where she went and what it cost. A note like "Rome trip hotel" puts an entry on its trip.
-function renderTrips(trips, years, toSort){
-  const list = trips || []
-  $('trips-head').classList.toggle('hidden', !list.length); $('trips').classList.toggle('hidden', !list.length)
-  if (!list.length) return
-  const plural = (n, w) => `${n} ${w}${n===1?'':'s'}`
-  $('trips').innerHTML = (years||[]).map(y => `<div class="small"><b>${y.year}</b> <span class="muted">· ${plural(y.trips,'trip')} ·</span> <b>${euro(y.spent)}</b></div>`).join('')
-    + list.map(t => `<div class="row"><span><b>✈️ ${t.name}</b> <span class="small muted">${t.when}${t.budget!==null?` · budget ${euro(t.budget,0)}`:''}</span></span><b>${euro(t.spent)}</b></div>`).join('')
-    + (toSort > 0 ? `<div class="small muted" style="margin-top:6px">${plural(toSort,'Travel payment')} not on a trip yet: sort on the laptop, Spend → Trips.</div>` : '')
+function renderTrips(trips, years, toSort) {
+  const list = trips || [];
+  $("trips-head").classList.toggle("hidden", !list.length);
+  $("trips").classList.toggle("hidden", !list.length);
+  if (!list.length) return;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  $("trips").innerHTML = (years || []).map((y) => `<div class="small"><b>${y.year}</b> <span class="muted">· ${plural(y.trips, "trip")} ·</span> <b>${euro(y.spent)}</b></div>`).join("") + list.map((t) => `<div class="row"><span><b>✈️ ${t.name}</b> <span class="small muted">${t.when}${t.budget !== null ? ` · budget ${euro(t.budget, 0)}` : ""}</span></span><b>${euro(t.spent)}</b></div>`).join("") + (toSort > 0 ? `<div class="small muted" style="margin-top:6px">${plural(toSort, "Travel payment")} not on a trip yet: sort on the laptop, Spend → Trips.</div>` : "");
 }
-
-function renderWho(w){
-  const total = w ? w.me + w.both + w.partner + w.untagged : 0
-  $('who-head').classList.toggle('hidden', !(total > 0)); $('who').classList.toggle('hidden', !(total > 0))
-  if (!(total > 0)) return
-  const parts = [['me','#2a78d6'],['both','#1baf7a'],['partner','#e87ba4'],['untagged','#dfe8f1']]
-  // untagged below zero = refunds not tagged yet (money back) — listed, never drawn as a share
-  const label = { me:FOR_LABEL.me, both:FOR_LABEL.both, partner:FOR_LABEL.partner, untagged: w.untagged < 0 ? 'refunds not tagged' : 'not tagged' }
-  const barTotal = parts.reduce((s,[k]) => s + Math.max(0, w[k]), 0) || 1
-  $('who').innerHTML = `<div style="display:flex;gap:2px;height:12px;border-radius:999px;overflow:hidden">${parts.filter(([k])=>w[k]>0.005).map(([k,c])=>`<span style="width:${w[k]/barTotal*100}%;background:${c}"></span>`).join('')}</div>
-    ${parts.filter(([k])=>Math.abs(w[k])>0.005).map(([k,c])=>`<div class="flexr" style="justify-content:space-between;padding:4px 0;border-top:1px solid #eef2f6"><span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${c};margin-right:6px"></i>${label[k]}</span><b>${spentEuro(w[k])}</b></div>`).join('')}
+function renderWho(w) {
+  const total = w ? w.me + w.both + w.partner + w.untagged : 0;
+  $("who-head").classList.toggle("hidden", !(total > 0));
+  $("who").classList.toggle("hidden", !(total > 0));
+  if (!(total > 0)) return;
+  const parts = [["me", "#2a78d6"], ["both", "#1baf7a"], ["partner", "#e87ba4"], ["untagged", "#dfe8f1"]];
+  const label = { me: FOR_LABEL.me, both: FOR_LABEL.both, partner: FOR_LABEL.partner, untagged: w.untagged < 0 ? "refunds not tagged" : "not tagged" };
+  const barTotal = parts.reduce((s, [k]) => s + Math.max(0, w[k]), 0) || 1;
+  $("who").innerHTML = `<div style="display:flex;gap:2px;height:12px;border-radius:999px;overflow:hidden">${parts.filter(([k]) => w[k] > 5e-3).map(([k, c]) => `<span style="width:${w[k] / barTotal * 100}%;background:${c}"></span>`).join("")}</div>
+    ${parts.filter(([k]) => Math.abs(w[k]) > 5e-3).map(([k, c]) => `<div class="flexr" style="justify-content:space-between;padding:4px 0;border-top:1px solid #eef2f6"><span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${c};margin-right:6px"></i>${label[k]}</span><b>${spentEuro(w[k])}</b></div>`).join("")}
     <div class="grid2" style="margin-top:8px">
       <div class="stat"><div class="l">Your own part</div><div class="v">${spentEuro(w.mine)}</div></div>
       <div class="stat"><div class="l">Supporting him</div><div class="v" style="color:#c2507f">${spentEuro(w.his)}</div></div>
     </div>
-    <div class="small muted" style="text-align:center;margin-top:4px">each counts half of “both of us”${w.untagged>0.005?` · <span class="amber">${euro(w.untagged)} not tagged yet</span>`:''}</div>`
+    <div class="small muted" style="text-align:center;margin-top:4px">each counts half of “both of us”${w.untagged > 5e-3 ? ` · <span class="amber">${euro(w.untagged)} not tagged yet</span>` : ""}</div>`;
 }
-
-// ── Where it went — the same two views as the laptop, off the same entries ──
-// €112 out of Cash is a different story from €112 out of TR Cash, so each row says both.
-const EXPENSE_SET = new Set(MODES[0].types)
-let whereBy = 'category'
-let whereEntries = []
-
-/**
- * NOTE: assigned to `window`, not declared as a plain function.
- *
- * This script is `type="module"`, so a top-level `function setWhere()` is module-scoped and the
- * inline `onclick="setWhere('account')"` on the two chips cannot see it — the toggle silently
- * threw and the view never switched. Every other inline handler in this file is on `window` for
- * exactly this reason; this one was missed.
- */
+const EXPENSE_SET = new Set(MODES[0].types);
+let whereBy = "category";
+let whereEntries = [];
 window.setWhere = (k) => {
-  whereBy = k
-  $('where-cat').className = 'chip' + (k==='category'?' on':'')
-  $('where-acc').className = 'chip' + (k==='account'?' on':'')
-  renderWhere(whereEntries)
+  whereBy = k;
+  $("where-cat").className = "chip" + (k === "category" ? " on" : "");
+  $("where-acc").className = "chip" + (k === "account" ? " on" : "");
+  renderWhere(whereEntries);
+};
+function renderRates(m) {
+  const has = m && typeof m.savingsRate === "number" && typeof m.investedRate === "number";
+  if (!has) {
+    $("rates").innerHTML = "";
+    $("rate-gap").innerHTML = "";
+    return;
+  }
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  $("rates").innerHTML = `<div class="stat"><div class="l">Kept</div><div class="v" style="color:var(--violet)">${pct(m.savingsRate)}</div></div><div class="stat"><div class="l">Moved</div><div class="v" style="color:var(--blue)">${pct(m.investedRate)}</div></div>`;
+  if (!m.income) {
+    $("rate-gap").innerHTML = "";
+    return;
+  }
+  const left = r2((m.income || 0) - (m.expenses || 0) - (m.joint || 0));
+  const inv = m.invested || 0;
+  const repaid = m.repaid || 0;
+  const gap = r2(left - inv - repaid);
+  let txt = "";
+  if (left > 0 && gap > 0.5) txt = `You had <b>${euro(left)}</b> left and moved <b>${euro(inv)}</b> of it${repaid > 0 ? `, paid back <b>${euro(repaid)}</b>` : ""} — the other <b>${euro(gap)}</b> is still sitting in your accounts.`;
+  else if (left > 0 && Math.abs(gap) <= 0.5) txt = "Everything you kept this month went somewhere.";
+  else if (gap < -0.5 && inv > 0) txt = left > 0 ? `You moved <b>${euro(inv)}</b> into investments — more than the <b>${euro(left)}</b> this month left over, so <b>${euro(r2(-gap))}</b> of it came from money you already had.` : `You moved <b>${euro(inv)}</b> into investments while spending more than came in, so it came from money you already had.`;
+  else if (left <= 0 && inv === 0) txt = "You spent more than came in this month, so there was nothing left to move.";
+  $("rate-gap").innerHTML = txt;
 }
-
-/**
- * Kept and Moved — two savings rates, not one.
- *
- * `savingsRate` is what survived the month; `investedRate` is what actually went somewhere. They
- * are NOT a part and a whole: sparplans run on the 1st out of money she already holds, so Moved
- * can exceed Kept and can exceed 100%. Both figures come straight from the snapshot, computed by
- * the same monthSummary the laptop uses — the phone never derives a rate of its own.
- */
-function renderRates(m){
-  const has = m && typeof m.savingsRate === 'number' && typeof m.investedRate === 'number'
-  if (!has){ $('rates').innerHTML=''; $('rate-gap').innerHTML=''; return }
-  const pct = (v) => `${Math.round(v*100)}%`
-  $('rates').innerHTML =
-    `<div class="stat"><div class="l">Kept</div><div class="v" style="color:var(--violet)">${pct(m.savingsRate)}</div></div>`
-  + `<div class="stat"><div class="l">Moved</div><div class="v" style="color:var(--blue)">${pct(m.investedRate)}</div></div>`
-
-  if (!m.income){ $('rate-gap').innerHTML=''; return }
-  const left = r2((m.income||0) - (m.expenses||0) - (m.joint||0))
-  const inv  = m.invested||0
-  const repaid = m.repaid||0 // paid back to dad: left her accounts, her debt fell by the same
-  const gap  = r2(left - inv - repaid)
-  let txt = ''
-  if (left > 0 && gap > 0.5) txt = `You had <b>${euro(left)}</b> left and moved <b>${euro(inv)}</b> of it${repaid>0?`, paid back <b>${euro(repaid)}</b>`:''} — the other <b>${euro(gap)}</b> is still sitting in your accounts.`
-  else if (left > 0 && Math.abs(gap) <= 0.5) txt = 'Everything you kept this month went somewhere.'
-  else if (gap < -0.5 && inv > 0) txt = left > 0
-    ? `You moved <b>${euro(inv)}</b> into investments — more than the <b>${euro(left)}</b> this month left over, so <b>${euro(r2(-gap))}</b> of it came from money you already had.`
-    : `You moved <b>${euro(inv)}</b> into investments while spending more than came in, so it came from money you already had.`
-  else if (left <= 0 && inv === 0) txt = 'You spent more than came in this month, so there was nothing left to move.'
-  $('rate-gap').innerHTML = txt
+let bucketRows = [];
+function renderBuckets(b) {
+  bucketRows = (b || []).filter((x) => x.amount > 0);
+  renderWhere(whereEntries);
 }
-
-/**
- * The three buckets, drawn at the top of "Where it went".
- *
- * Every figure here is computed on the laptop and sent ready to draw — the phone holds no copy
- * of the category-to-bucket map. One fact, one place, exactly as with every other number here.
- */
-let bucketRows = []
-function renderBuckets(b){ bucketRows = (b||[]).filter(x=>x.amount>0); renderWhere(whereEntries) }
-
-function bucketBar(rows){
-  if (!rows || rows.length===0) return ''
-  return `<div class="stack">${rows.map(b=>`<i style="width:${(b.pct*100).toFixed(2)}%;background:${b.color}"></i>`).join('')}</div>`
-    + `<div class="small" style="margin-top:6px">`
-    + rows.map(b=>`<span style="margin-right:12px;white-space:nowrap"><span class="dot" style="background:${b.color}"></span><b>${b.label}</b> ${euro(b.amount)} <span class="muted">${Math.round(b.pct*100)}%</span></span>`).join('')
-    + `</div>`
+function bucketBar(rows) {
+  if (!rows || rows.length === 0) return "";
+  return `<div class="stack">${rows.map((b) => `<i style="width:${(b.pct * 100).toFixed(2)}%;background:${b.color}"></i>`).join("")}</div><div class="small" style="margin-top:6px">` + rows.map((b) => `<span style="margin-right:12px;white-space:nowrap"><span class="dot" style="background:${b.color}"></span><b>${b.label}</b> ${euro(b.amount)} <span class="muted">${Math.round(b.pct * 100)}%</span></span>`).join("") + `</div>`;
 }
-
-/**
- * Where it has gone since she started — collapsed, because this tab is about the month in front
- * of her. The headline total shows without opening it, so the toggle is never a blind link.
- */
-let allTimeOpen = false
-let allTimeData = null
-// on `window` for the same reason as setWhere above — module scope hides plain declarations
-window.toggleAllTime = () => { allTimeOpen = !allTimeOpen; renderAllTime(allTimeData) }
-function renderAllTime(a){
-  allTimeData = a
-  const head = $('alltime-head'), card = $('alltime')
-  if (!a || !a.rows || a.rows.length===0){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  const mLabel = (x) => x ? new Date(x+'-01').toLocaleDateString('en-GB',{month:'short',year:'2-digit'}) : ''
-  const max = a.rows[0].amount
-  const colorOf = (k) => (a.buckets.find(b=>b.bucket===k)||{}).color || 'var(--muted)'
-  const labelOf = (k) => (a.buckets.find(b=>b.bucket===k)||{}).label || ''
-
-  card.innerHTML =
-    `<div class="row" style="border-bottom:none;padding-top:0" onclick="toggleAllTime()">
-       <span><b>${euro(a.total)}</b> <span class="muted">across ${a.months} ${a.months===1?'month':'months'}${a.from?` · ${mLabel(a.from)} → ${mLabel(a.to)}`:''}</span></span>
-       <span style="color:var(--blue);font-weight:700">${allTimeOpen?'▾':'▸'}</span>
-     </div>`
-    + (!allTimeOpen ? '' :
-        `<div style="margin-top:10px">${bucketBar(a.buckets.filter(b=>b.amount>0))}</div>`
-      + `<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">`
-      + a.rows.map((r,i)=>`<div style="margin-bottom:11px">
+let allTimeOpen = false;
+let allTimeData = null;
+window.toggleAllTime = () => {
+  allTimeOpen = !allTimeOpen;
+  renderAllTime(allTimeData);
+};
+function renderAllTime(a) {
+  allTimeData = a;
+  const head = $("alltime-head"), card = $("alltime");
+  if (!a || !a.rows || a.rows.length === 0) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
+  }
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  const mLabel = (x) => x ? (new Date(x + "-01")).toLocaleDateString("en-GB", { month: "short", year: "2-digit" }) : "";
+  const max = a.rows[0].amount;
+  const colorOf = (k) => (a.buckets.find((b) => b.bucket === k) || {}).color || "var(--muted)";
+  const labelOf = (k) => (a.buckets.find((b) => b.bucket === k) || {}).label || "";
+  card.innerHTML = `<div class="row" style="border-bottom:none;padding-top:0" onclick="toggleAllTime()">
+       <span><b>${euro(a.total)}</b> <span class="muted">across ${a.months} ${a.months === 1 ? "month" : "months"}${a.from ? ` · ${mLabel(a.from)} → ${mLabel(a.to)}` : ""}</span></span>
+       <span style="color:var(--blue);font-weight:700">${allTimeOpen ? "▾" : "▸"}</span>
+     </div>` + (!allTimeOpen ? "" : `<div style="margin-top:10px">${bucketBar(a.buckets.filter((b) => b.amount > 0))}</div><div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">` + a.rows.map((r, i) => `<div style="margin-bottom:11px">
             <div class="flexr" style="justify-content:space-between">
-              <span><span class="muted small">${i+1}</span> <b>${EMOJI[r.key]||''} ${r.key}</b><span class="tag" style="color:${colorOf(r.bucket)}">${labelOf(r.bucket)}</span></span>
+              <span><span class="muted small">${i + 1}</span> <b>${EMOJI[r.key] || ""} ${r.key}</b><span class="tag" style="color:${colorOf(r.bucket)}">${labelOf(r.bucket)}</span></span>
               <b style="white-space:nowrap">${euro(r.amount)}</b>
             </div>
-            <div class="bar"><i style="width:${max?Math.round(r.amount/max*100):0}%;background:${colorOf(r.bucket)}"></i></div>
-            <div class="small muted" style="margin-top:3px">${(r.pct*100).toFixed(1)}% of everything · about ${euro(r.perMonth)} a month · ${r.n} ${r.n===1?'entry':'entries'}</div>
-          </div>`).join('')
-      + `</div>`
-      + `<div class="small muted" style="border-top:1px solid var(--line);padding-top:8px">A month here means a month you actually logged spending in (${a.months}), not the whole span. Investing is not in this list — a DCA buy is money you still have, in another shape.</div>`)
+            <div class="bar"><i style="width:${max ? Math.round(r.amount / max * 100) : 0}%;background:${colorOf(r.bucket)}"></i></div>
+            <div class="small muted" style="margin-top:3px">${(r.pct * 100).toFixed(1)}% of everything · about ${euro(r.perMonth)} a month · ${r.n} ${r.n === 1 ? "entry" : "entries"}</div>
+          </div>`).join("") + `</div><div class="small muted" style="border-top:1px solid var(--line);padding-top:8px">A month here means a month you actually logged spending in (${a.months}), not the whole span. Investing is not in this list — a DCA buy is money you still have, in another shape.</div>`);
 }
-
-function renderWhere(entries){
-  whereEntries = entries || []
-  const groups = new Map()
-  for (const t of whereEntries){
-    // exactly what the month counts as spending: a spend adds to its category, a refund (money back
-    // on something returned) takes off the category it was bought in — never income
-    const isRef = t.direction==='IN' && t.type==='Refund'
-    if (isRef && t.countsIn) continue // it comes off the month it was bought in, not this one
-    const isGap = t.type==='Not logged' // what a count found, money gone or money found (the laptop's rule)
-    if (!isRef && !isGap && (t.direction!=='OUT' || !EXPENSE_SET.has(t.type))) continue
-    const cat = isRef ? (EXPENSE_SET.has(t.category) ? t.category : 'Refunds (not sorted)') : t.type
-    const amt = isRef || (isGap && t.direction==='IN') ? -t.amount : t.amount
-    const outer = whereBy==='category' ? cat : (t.account||'—')
-    const inner = whereBy==='category' ? (t.account||'—') : cat
-    const g = groups.get(outer) || new Map()
-    g.set(inner, (g.get(inner)||0) + amt)
-    groups.set(outer, g)
+function renderWhere(entries) {
+  whereEntries = entries || [];
+  const groups = new Map();
+  for (const t of whereEntries) {
+    const isRef = t.direction === "IN" && t.type === "Refund";
+    if (isRef && t.countsIn) continue;
+    const isGap = t.type === "Not logged";
+    if (!isRef && !isGap && (t.direction !== "OUT" || !EXPENSE_SET.has(t.type))) continue;
+    const cat = isRef ? EXPENSE_SET.has(t.category) ? t.category : "Refunds (not sorted)" : t.type;
+    const amt = isRef || isGap && t.direction === "IN" ? -t.amount : t.amount;
+    const outer = whereBy === "category" ? cat : t.account || "—";
+    const inner = whereBy === "category" ? t.account || "—" : cat;
+    const g = groups.get(outer) || new Map();
+    g.set(inner, (g.get(inner) || 0) + amt);
+    groups.set(outer, g);
   }
   const rows = [...groups.entries()].map(([key, parts]) => ({
     key,
-    amount: r2([...parts.values()].reduce((s,v)=>s+v,0)),
-    parts: [...parts.entries()].map(([k,v])=>({key:k, amount:r2(v)})).sort((a,b)=>b.amount-a.amount)
-  })).sort((a,b)=>b.amount-a.amount)
-
-  const head = $('where-head'), card = $('where')
-  if (rows.length===0){ head.classList.add('hidden'); card.classList.add('hidden'); return }
-  head.classList.remove('hidden'); card.classList.remove('hidden')
-  const max = Math.max(0, ...rows.map(r => r.amount))
-  const total = r2(rows.reduce((s,r)=>s+r.amount,0))
-  const refunded = r2(whereEntries.filter(t => t.direction==='IN' && t.type==='Refund' && !t.countsIn).reduce((s,t)=>s+t.amount,0))
-  // the buckets sit above the bars, and only in category mode — "from which pot" is a different
-  // question and a split by choice would say nothing about it
-  const split = whereBy==='category' && bucketRows.length>0
-    ? `<div style="margin-bottom:12px;padding-bottom:11px;border-bottom:1px solid var(--line)">${bucketBar(bucketRows)}</div>`
-    : ''
-  // money moved between her own pots — never spending, never growth, but a pot that emptied
-  // should say where it went instead of looking like a leak
-  const routes = new Map()
-  for (const t of whereEntries){
-    if (t.direction!=='TRANSFER') continue
-    const k = `${t.account||'—'} → ${t.toAccount||'—'}`
-    routes.set(k, (routes.get(k)||0) + t.amount)
+    amount: r2([...parts.values()].reduce((s, v) => s + v, 0)),
+    parts: [...parts.entries()].map(([k, v]) => ({ key: k, amount: r2(v) })).sort((a, b) => b.amount - a.amount)
+  })).sort((a, b) => b.amount - a.amount);
+  const head = $("where-head"), card = $("where");
+  if (rows.length === 0) {
+    head.classList.add("hidden");
+    card.classList.add("hidden");
+    return;
   }
-  const moved = [...routes.entries()].map(([k,v])=>({key:k, amount:r2(v)})).sort((a,b)=>b.amount-a.amount)
-
-  card.innerHTML = split + rows.map(r => `<div style="margin-bottom:11px">
-      <div class="flexr" style="justify-content:space-between"><b>${EMOJI[r.key]||''} ${r.key}</b><b style="${r.amount<0?'color:var(--green)':''}">${spentEuro(r.amount)}</b></div>
-      <div class="bar"><i style="width:${max>0?Math.round(Math.max(0,r.amount)/max*100):0}%"></i></div>
-      <div class="small muted" style="margin-top:3px">${r.parts.map(p=>`${p.key} ${spentEuro(p.amount)}`).join(' · ')}</div>
-    </div>`).join('')
-    + `<div class="row" style="border-top:1px solid var(--line);padding-top:8px"><span class="muted">${total<0?`Total: ${euro(r2(total+refunded))} spent, ${euro(refunded)} back from refunds`:`Total spent${refunded>0?` (after ${euro(refunded)} back from refunds)`:''}`}</span><b style="${total<0?'color:var(--green)':''}">${spentEuro(total)}</b></div>`
-    + (moved.length===0 ? '' : `<div class="small muted" style="margin-top:9px">Moved between your own pots — not spending:<br>`
-        + moved.map(m=>`${m.key} <b class="ink">${euro(m.amount)}</b>`).join(' · ') + `</div>`)
+  head.classList.remove("hidden");
+  card.classList.remove("hidden");
+  const max = Math.max(0, ...rows.map((r) => r.amount));
+  const total = r2(rows.reduce((s, r) => s + r.amount, 0));
+  const refunded = r2(whereEntries.filter((t) => t.direction === "IN" && t.type === "Refund" && !t.countsIn).reduce((s, t) => s + t.amount, 0));
+  const split = whereBy === "category" && bucketRows.length > 0 ? `<div style="margin-bottom:12px;padding-bottom:11px;border-bottom:1px solid var(--line)">${bucketBar(bucketRows)}</div>` : "";
+  const routes = new Map();
+  for (const t of whereEntries) {
+    if (t.direction !== "TRANSFER") continue;
+    const k = `${t.account || "—"} → ${t.toAccount || "—"}`;
+    routes.set(k, (routes.get(k) || 0) + t.amount);
+  }
+  const moved = [...routes.entries()].map(([k, v]) => ({ key: k, amount: r2(v) })).sort((a, b) => b.amount - a.amount);
+  card.innerHTML = split + rows.map((r) => `<div style="margin-bottom:11px">
+      <div class="flexr" style="justify-content:space-between"><b>${EMOJI[r.key] || ""} ${r.key}</b><b style="${r.amount < 0 ? "color:var(--green)" : ""}">${spentEuro(r.amount)}</b></div>
+      <div class="bar"><i style="width:${max > 0 ? Math.round(Math.max(0, r.amount) / max * 100) : 0}%"></i></div>
+      <div class="small muted" style="margin-top:3px">${r.parts.map((p) => `${p.key} ${spentEuro(p.amount)}`).join(" · ")}</div>
+    </div>`).join("") + `<div class="row" style="border-top:1px solid var(--line);padding-top:8px"><span class="muted">${total < 0 ? `Total: ${euro(r2(total + refunded))} spent, ${euro(refunded)} back from refunds` : `Total spent${refunded > 0 ? ` (after ${euro(refunded)} back from refunds)` : ""}`}</span><b style="${total < 0 ? "color:var(--green)" : ""}">${spentEuro(total)}</b></div>` + (moved.length === 0 ? "" : `<div class="small muted" style="margin-top:9px">Moved between your own pots — not spending:<br>` + moved.map((m) => `${m.key} <b class="ink">${euro(m.amount)}</b>`).join(" · ") + `</div>`);
 }
-
-boot()
+boot();
 </script>
 </body>
 </html>
