@@ -1084,7 +1084,8 @@ function renderGoals(gp, pots){
 // her groups (27.11.2026): everyday = Cash + TR Cash; the emergency fund is savings; every other pot is a money pot
 const WEEK_GROUPS = [
   { key: 'cash', label: 'Everyday cash', color: '#2a78d6', from: ['Cash', 'TR Cash'] },
-  { key: 'savings', label: 'Savings', color: '#eb6834', from: ['Emergency Fund', 'Tagesgeld', 'Revolut', 'In Vietnam (parents)'] },
+  // any other account of hers (the trip money held abroad) is savings too — see the fallback below
+  { key: 'savings', label: 'Savings', color: '#eb6834', from: ['Emergency Fund', 'Tagesgeld', 'Revolut'] },
   { key: 'pots', label: 'Money pots', color: '#7b5ce0', from: ['Pots'] },
   { key: 'joint', label: 'Joint', color: '#e87ba4', from: ['Joint'] },
   // what moves with the markets — left out of "without investments" (30.11.2026)
@@ -1105,7 +1106,7 @@ function renderWeeks(weeks){
   const tone = (v) => Math.abs(v) < 0.005 ? 'muted' : v > 0 ? 'green' : 'rose'
   const parts = (w) => {
     const p = Object.fromEntries(WEEK_GROUPS.map(g => [g.key, 0]))
-    for (const b of w.bands) { const g = WEEK_GROUPS.find(g => g.from.includes(b.name)) || WEEK_GROUPS[0]; p[g.key] = r2(p[g.key] + b.value) }
+    for (const b of w.bands) { const g = WEEK_GROUPS.find(g => g.from.includes(b.name)) || WEEK_GROUPS.find(g => g.key === 'savings'); p[g.key] = r2(p[g.key] + b.value) }
     return p
   }
   const last = weeks.length - 1, sel = weekPicked === null || weekPicked > last ? last : weekPicked
