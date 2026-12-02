@@ -894,7 +894,6 @@ function renderHave(h){
         <span><b>${euro(r.total)}</b> <b style="color:${col(r.change)};margin-left:8px">${sgn(r.change)}</b></span></div>
       <div style="height:9px;border-radius:99px;overflow:hidden;background:#dfe8f1;margin-top:4px;white-space:nowrap;font-size:0">${bar}</div>
       <div class="small muted" style="margin-top:3px">${r.whole ? parts : (parts ? parts + ' · ' : '') + `<b class="ink">free ${euro(r.free)}</b>`}</div>${warn}
-      ${(r.apart||0) > 0.005 ? `<div class="small muted" style="margin-top:2px">+ ${euro(r.apart)} for Dad, kept apart · ${euro(r.inHand ?? r.total)} in hand</div>` : ''}
     </div>`
   }).join('')
   const inv = (h.invested||[]).map(a => {
@@ -1087,10 +1086,12 @@ const WEEK_GROUPS = [
   { key: 'cash', label: 'Everyday cash', color: '#2a78d6', from: ['Cash', 'TR Cash'] },
   { key: 'savings', label: 'Savings', color: '#eb6834', from: ['Emergency Fund', 'Tagesgeld', 'Revolut', 'In Vietnam (parents)'] },
   { key: 'pots', label: 'Money pots', color: '#7b5ce0', from: ['Pots'] },
-  { key: 'invested', label: 'Invested', color: '#1baf7a', from: ['Invested'] },
-  { key: 'trading', label: 'Trading (Scalable)', color: '#eda100', from: ['Trading'] },
-  { key: 'joint', label: 'Joint (your half)', color: '#e87ba4', from: ['Joint'] }
+  { key: 'joint', label: 'Joint', color: '#e87ba4', from: ['Joint'] },
+  // what moves with the markets — left out of "without investments" (30.11.2026)
+  { key: 'invested', label: 'Invested', color: '#1baf7a', from: ['Invested'], market: true },
+  { key: 'trading', label: 'Trading (Scalable)', color: '#eda100', from: ['Trading'], market: true }
 ]
+const moneyOf = (w, p) => r2(w.total - WEEK_GROUPS.filter(g => g.market).reduce((s, g) => s + p[g.key], 0))
 let weeksData = null, weekPicked = null
 window.pickWeek = (i) => { weekPicked = i; renderWeeks(weeksData) }
 function renderWeeks(weeks){
@@ -1143,13 +1144,14 @@ function renderWeeks(weeks){
   const bar = shown.map(g => `<span style="width:${Math.max(0, p[g.key]) / gross * 100}%;background:${g.color}"></span>`).join('')
   const row = (label, v, d) => `<div class="flexr" style="justify-content:space-between;padding:4px 0;border-top:1px solid #eef2f6">${label}<span style="white-space:nowrap">${v}${d}</span></div>`
   const ch = (d) => d === null ? '' : ` <span class="small ${tone(d)}" style="display:inline-block;min-width:76px;text-align:right">${signed(d)}</span>`
-  let rows = shown.map(g => row(`<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${g.color};margin-right:6px"></i>${g.label}</span>`, euro(p[g.key]), ch(pp ? r2(p[g.key] - pp[g.key]) : null))).join('')
+  const money = moneyOf(w, p), pmoney = prev ? moneyOf(prev, pp) : null
+  let rows = ''
+  shown.forEach((g, gi) => {
+    // her money's subtotal, right before the first market group
+    if (g.market && !shown.slice(0, gi).some(x => x.market)) rows += row('<b style="color:#2a78d6">= without investments</b>', `<b style="color:#2a78d6">${euro(money)}</b>`, ch(prev ? r2(money - pmoney) : null))
+    rows += row(`<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${g.color};margin-right:6px"></i>${g.label}</span>`, euro(p[g.key]), ch(pp ? r2(p[g.key] - pp[g.key]) : null))
+  })
   rows += row('<b>= net worth</b>', `<b>${euro(w.total)}</b>`, ch(prev ? r2(w.total - prev.total) : null))
-  // Dad: kept apart, never inside the sum (27.11.2026)
-  const aside = w.setAside || 0
-  const dad = (w.owed > 0.005 || aside > 0.005)
-    ? `<div class="small" style="margin-top:8px;padding:6px 8px;border:1px solid #eef2f6;border-radius:8px"><span class="muted">Kept apart · not in net worth</span><br>Dad — <b>${euro(aside)}</b> set aside of ${euro(w.owed)} still owed${w.owed - aside > 0.005 ? ` · <b class="rose">${euro(r2(w.owed - aside))}</b> still to save` : ''}</div>`
-    : ''
 
   const since = r2(now.total - first.total), lastWeek = r2(now.total - weeks[last - 1].total)
   card.innerHTML = `<div class="small muted">net worth now</div>
@@ -1158,14 +1160,18 @@ function renderWeeks(weeks){
       <span class="small" style="text-align:right"><b class="${tone(lastWeek)}">${signed(lastWeek)}</b> <span class="muted">since ${day(weeks[last - 1])}</span><br>
       <b class="${tone(since)}">${signed(since)}</b> <span class="muted">since ${day(first)} · ${weeks.length} weeks</span></span>
     </div>
+    ${(() => { const pn = parts(now), pl = parts(weeks[last - 1]), pf = parts(first); const m = moneyOf(now, pn), ml = r2(m - moneyOf(weeks[last - 1], pl)), mf = r2(m - moneyOf(first, pf))
+      return `<div class="flexr" style="justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid #eef2f6">
+      <span><span class="small muted">without investments</span><br><b style="font-size:18px;color:#2a78d6">${euro(m)}</b></span>
+      <span class="small" style="text-align:right"><b class="${tone(ml)}">${signed(ml)}</b> <span class="muted">since ${day(weeks[last - 1])}</span><br>
+      <b class="${tone(mf)}">${signed(mf)}</b> <span class="muted">since ${day(first)}</span></span></div>` })()}
     <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;margin-top:6px">${svg}</svg>
     <div class="small muted" style="text-align:center">tap a week to look inside it</div>
     <div class="flexr" style="justify-content:space-between;margin-top:10px"><b>What it is made of · ${day(w)}</b>${sel !== last ? `<span class="small" style="color:#2a78d6;cursor:pointer" onclick="pickWeek(null)">back to now</span>` : ''}</div>
     <div style="display:flex;gap:2px;height:12px;border-radius:999px;overflow:hidden;margin:6px 0 4px">${bar}</div>
     ${prev ? `<div class="small muted" style="text-align:right">since ${day(prev)}</div>` : ''}
     ${rows}
-    ${dad}
-    <div class="small muted" style="margin-top:6px">Net worth is only your own money: Dad's money and the debt are kept apart. Joint counts your half.</div>`
+    <div class="small muted" style="margin-top:6px">Net worth is only your own money. Joint counts as yours.</div>`
 }
 
 // The laptop's Spend → Who it was for: the month split for her / both / him, her own part and
